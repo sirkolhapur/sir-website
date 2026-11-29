@@ -1,0 +1,27 @@
+'use strict';
+(()=>{
+const root=document.getElementById('gateMonitoring'), by=id=>document.getElementById(id);
+let seq=0,offset=0,query=null;
+const clear=()=>{seq++;query=null;offset=0;by('gateRows').replaceChildren();by('gateCounts').textContent='—';by('gateStatus').textContent='';by('gatePrev').disabled=true;by('gateNext').disabled=true;};
+const text=(tag,value)=>{const n=document.createElement(tag);n.textContent=String(value??'—');return n;};
+async function load(reset){
+ if(reset){clear();query={p_branch_id:by('gateBranch').value,p_date:by('gateDate').value||null};}
+ if(!query||!query.p_branch_id)return;
+ const ticket=++seq;by('gateStatus').textContent='Loading…';by('gateRows').replaceChildren();by('gateCounts').textContent='—';by('gatePrev').disabled=true;by('gateNext').disabled=true;
+ try{
+ const {data,error}=await supabaseClient.rpc('sir_admin_gate_monitor',{...query,p_limit:100,p_offset:offset});
+ if(ticket!==seq)return;if(error)throw error;
+ const c=data.occupancy_now;by('gateCounts').textContent='Students: '+c.students_inside+' | Staff: '+c.staff_inside+' | Visitors: '+c.visitors_inside;
+ for(const r of data.records){const tr=text('tr','');for(const v of [r.full_name,r.person_type,r.action,new Date(r.activity_at).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'}),r.purpose])tr.append(text('td',v));by('gateRows').append(tr);}
+ by('gateStatus').textContent=data.records.length?'Register: '+data.register_date+' · '+(offset+1)+'–'+(offset+data.records.length):'No activity for selected date.';
+ by('gatePrev').disabled=offset===0;by('gateNext').disabled=data.records.length<100;
+ }catch(e){if(ticket===seq)by('gateStatus').textContent='Gate data unavailable: '+e.message;}
+}
+async function open(){clear();const ticket=seq;by('gateBranch').replaceChildren();try{const {data,error}=await supabaseClient.from('organization_branches').select('id,name').order('name');if(ticket!==seq)return;if(error)throw error;for(const b of data){const o=text('option',b.name);o.value=b.id;by('gateBranch').append(o);}if(data.length)await load(true);else by('gateStatus').textContent='No branches available.';}catch(e){if(ticket===seq)by('gateStatus').textContent=e.message;}}
+document.querySelector('[data-section="gateMonitoring"]').addEventListener('click',open);
+document.querySelectorAll('.nav-btn:not([data-section="gateMonitoring"])').forEach(b=>b.addEventListener('click',clear));
+by('gateLoad').onclick=()=>load(true);by('gatePrev').onclick=()=>{offset=Math.max(0,offset-100);load(false);};by('gateNext').onclick=()=>{offset+=100;load(false);};
+by('gateBranch').onchange=clear;by('gateDate').onchange=clear;
+by('gateBack').onclick=()=>document.querySelector('[data-section="overview"]').click();
+supabaseClient.auth.onAuthStateChange((event)=>{if(event==='SIGNED_OUT'||event==='SIGNED_IN')clear();});
+})();
