@@ -15,7 +15,7 @@ async function load(reset){
  const {data,error}=await supabaseClient.rpc('sir_admin_gate_monitor',{...query,p_limit:100,p_offset:offset});
  if(ticket!==seq)return;if(error)throw error;
  const c=data.occupancy_now;by('gateCounts').textContent='Students: '+c.students_inside+' | Staff: '+c.staff_inside+' | Visitors: '+c.visitors_inside;
- for(const r of data.records){const tr=text('tr','');for(const v of [r.full_name,r.person_type,r.action,new Date(r.activity_at).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'}),r.purpose])tr.append(text('td',v));const td=text('td',r.person_type==='visitor'?'Not captured':'—');if(r.person_type==='visitor'&&r.photo_path){td.textContent='';const b=text('button','View Photo');b.type='button';b.className='secondary-btn';b.onclick=()=>viewPhoto(r);td.append(b);}tr.append(td);by('gateRows').append(tr);}
+ for(const r of data.records){const tr=text('tr','');for(const v of [r.full_name,r.visitor_category||r.person_type,r.action,new Date(r.activity_at).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'}),r.purpose])tr.append(text('td',v));const td=text('td',r.person_type==='visitor'?'Not captured':'—');if(r.person_type==='visitor'&&r.photo_path){td.textContent='';const b=text('button','View Photo');b.type='button';b.className='secondary-btn';b.onclick=()=>viewPhoto(r);td.append(b);}tr.append(td);by('gateRows').append(tr);}
  by('gateStatus').textContent=data.records.length?'Register: '+data.register_date+' · '+(offset+1)+'–'+(offset+data.records.length):'No activity for selected date.';
  by('gatePrev').disabled=offset===0;by('gateNext').disabled=data.records.length<100;
  }catch(e){if(ticket===seq)by('gateStatus').textContent='Gate data unavailable: '+e.message;}
