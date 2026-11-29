@@ -283,13 +283,6 @@ Deno.serve(async (req) => {
       if (error) logDbError("Auth rollback failed", error);
     };
 
-    if (isGuard) {
-      const {data: guardProfile,error: guardError} = await admin.from("profiles").update({role:"security_guard"}).eq("id",userId).select("id,role").single();
-      if (guardError || guardProfile?.role !== "security_guard") {
-        await rollbackAuth();
-        return json({success:false,error:"Guard profile provisioning failed; rollback attempted."},500);
-      }
-    }
     if (!isActive) {
       const { error } = await admin.auth.admin.updateUserById(userId, {
         ban_duration: "876000h",
@@ -347,6 +340,20 @@ Deno.serve(async (req) => {
 
       await rollbackAuth();
       return json({ success: false, error: "Branch assignment failed; rollback attempted." }, 500);
+    }
+
+    // Activate guard profile only after staff and primary branch assignment exist.
+    if (isGuard) {
+      const {data: guardProfile,error: guardError} = await admin.from("profiles").update({role:"security_guard"}).eq("id",userId).select("id,role").single();
+      if (guardError || guardProfile?.role !== "security_guard") {
+        if (guardError) logDbError("Guard profile provisioning failed",guardError);
+        const {error: assignmentRollbackError}=await admin.from("staff_branch_assignments").delete().eq("staff_member_id",staff.id);
+        if(assignmentRollbackError) logDbError("Assignment rollback failed",assignmentRollbackError);
+        const {error: staffRollbackError}=await admin.from("staff_members").delete().eq("id",staff.id);
+        if(staffRollbackError) logDbError("Staff rollback failed",staffRollbackError);
+        await rollbackAuth();
+        return json({success:false,error:"Guard profile provisioning failed; rollback attempted."},500);
+      }
     }
 
     const { error: auditError } = await admin
