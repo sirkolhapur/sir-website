@@ -51,7 +51,8 @@ BEGIN
 END;
 $fn$;
 REVOKE ALL ON FUNCTION public.sir_gate_find_person(text,text) FROM PUBLIC,anon;
-GRANT EXECUTE ON FUNCTION public.sir_gate_find_person(text,text) TO authenticated,sir_gate_user;
+REVOKE EXECUTE ON FUNCTION public.sir_gate_find_person(text,text) FROM authenticated;
+GRANT EXECUTE ON FUNCTION public.sir_gate_find_person(text,text) TO sir_gate_user;
 
 
 -- former-student-visitor.sql
@@ -246,4 +247,22 @@ USING (bucket_id='gate-visitor-photos' AND public.sir_admin_gate_can_read_photo(
 ALTER POLICY sir_gate_photo_read_boundary ON storage.objects TO authenticated,anon
 USING (bucket_id <> 'gate-visitor-photos' OR public.sir_admin_gate_can_read_photo(name));
 
+
+-- Restrict guard-only RPC entry points; retain photo policy helper grants.
+REVOKE EXECUTE ON FUNCTION public.sir_gate_verify() FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.sir_gate_verify() TO sir_gate_user;
+REVOKE EXECUTE ON FUNCTION public.sir_gate_record_movement(text,uuid,text,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.sir_gate_record_movement(text,uuid,text,text) TO sir_gate_user;
+REVOKE EXECUTE ON FUNCTION public.sir_gate_visitor_entry(text,text,text,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.sir_gate_visitor_entry(text,text,text,text) TO sir_gate_user;
+REVOKE EXECUTE ON FUNCTION public.sir_gate_visitor_exit(uuid) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.sir_gate_visitor_exit(uuid) TO sir_gate_user;
+REVOKE EXECUTE ON FUNCTION public.sir_gate_list_visitors() FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.sir_gate_list_visitors() TO sir_gate_user;
+REVOKE EXECUTE ON FUNCTION public.sir_gate_attach_photo(uuid) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.sir_gate_attach_photo(uuid) TO sir_gate_user;
+REVOKE EXECUTE ON FUNCTION public.sir_gate_dashboard_stats() FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.sir_gate_dashboard_stats() TO sir_gate_user;
+REVOKE EXECUTE ON FUNCTION public.sir_gate_daily_register(date,text,integer,integer) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.sir_gate_daily_register(date,text,integer,integer) TO sir_gate_user;
 COMMIT;
