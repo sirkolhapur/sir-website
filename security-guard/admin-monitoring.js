@@ -1,18 +1,21 @@
 'use strict';
 (()=>{
 const root=document.getElementById('gateMonitoring'), by=id=>document.getElementById(id);
-let seq=0,offset=0,query=null;
-const clear=()=>{seq++;query=null;offset=0;by('gateRows').replaceChildren();by('gateCounts').textContent='—';by('gateStatus').textContent='';by('gatePrev').disabled=true;by('gateNext').disabled=true;};
+let seq=0,offset=0,query=null,photoSeq=0,photoUrl=null;
+function closePhoto(){photoSeq++;by('gatePhoto').removeAttribute('src');by('gatePhotoPanel').hidden=true;by('gatePhotoStatus').textContent='';if(photoUrl){URL.revokeObjectURL(photoUrl);photoUrl=null;}}
+by('gatePhotoBack').onclick=closePhoto;
+async function viewPhoto(r){closePhoto();const ticket=photoSeq;by('gatePhotoPanel').hidden=false;by('gatePhotoStatus').textContent='Loading photograph…';try{const {data,error}=await supabaseClient.storage.from('gate-visitor-photos').download(r.photo_path);if(ticket!==photoSeq)return;if(error)throw error;if(!data||!['image/jpeg','image/png','image/webp'].includes(data.type))throw Error('Unsupported image');photoUrl=URL.createObjectURL(data);by('gatePhoto').src=photoUrl;by('gatePhotoStatus').textContent=r.full_name;}catch(e){if(ticket===photoSeq)by('gatePhotoStatus').textContent='Photo unavailable: '+e.message;}}
+const clear=()=>{closePhoto();seq++;query=null;offset=0;by('gateRows').replaceChildren();by('gateCounts').textContent='—';by('gateStatus').textContent='';by('gatePrev').disabled=true;by('gateNext').disabled=true;};
 const text=(tag,value)=>{const n=document.createElement(tag);n.textContent=String(value??'—');return n;};
 async function load(reset){
  if(reset){clear();query={p_branch_id:by('gateBranch').value,p_date:by('gateDate').value||null};}
  if(!query||!query.p_branch_id)return;
- const ticket=++seq;by('gateStatus').textContent='Loading…';by('gateRows').replaceChildren();by('gateCounts').textContent='—';by('gatePrev').disabled=true;by('gateNext').disabled=true;
+ closePhoto();const ticket=++seq;by('gateStatus').textContent='Loading…';by('gateRows').replaceChildren();by('gateCounts').textContent='—';by('gatePrev').disabled=true;by('gateNext').disabled=true;
  try{
  const {data,error}=await supabaseClient.rpc('sir_admin_gate_monitor',{...query,p_limit:100,p_offset:offset});
  if(ticket!==seq)return;if(error)throw error;
  const c=data.occupancy_now;by('gateCounts').textContent='Students: '+c.students_inside+' | Staff: '+c.staff_inside+' | Visitors: '+c.visitors_inside;
- for(const r of data.records){const tr=text('tr','');for(const v of [r.full_name,r.person_type,r.action,new Date(r.activity_at).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'}),r.purpose])tr.append(text('td',v));by('gateRows').append(tr);}
+ for(const r of data.records){const tr=text('tr','');for(const v of [r.full_name,r.person_type,r.action,new Date(r.activity_at).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'}),r.purpose])tr.append(text('td',v));const td=text('td',r.person_type==='visitor'?'Not captured':'—');if(r.person_type==='visitor'&&r.photo_path){td.textContent='';const b=text('button','View Photo');b.type='button';b.className='secondary-btn';b.onclick=()=>viewPhoto(r);td.append(b);}tr.append(td);by('gateRows').append(tr);}
  by('gateStatus').textContent=data.records.length?'Register: '+data.register_date+' · '+(offset+1)+'–'+(offset+data.records.length):'No activity for selected date.';
  by('gatePrev').disabled=offset===0;by('gateNext').disabled=data.records.length<100;
  }catch(e){if(ticket===seq)by('gateStatus').textContent='Gate data unavailable: '+e.message;}
