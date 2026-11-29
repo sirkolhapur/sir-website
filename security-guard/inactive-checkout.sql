@@ -28,5 +28,6 @@ BEGIN
 END;
 $fn$;
 REVOKE ALL ON FUNCTION public.sir_gate_find_person(text,text) FROM PUBLIC,anon;
-GRANT EXECUTE ON FUNCTION public.sir_gate_find_person(text,text) TO authenticated,sir_gate_user;
+REVOKE EXECUTE ON FUNCTION public.sir_gate_find_person(text,text) FROM authenticated;
+GRANT EXECUTE ON FUNCTION public.sir_gate_find_person(text,text) TO sir_gate_user;
 COMMIT;
