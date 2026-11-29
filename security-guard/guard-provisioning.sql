@@ -10,6 +10,7 @@ BEGIN
  IF v_role IS DISTINCT FROM 'security_guard' AND NOT v_guard AND NOT v_marker THEN RETURN event; END IF;
  IF v_role IS DISTINCT FROM 'security_guard' OR NOT v_guard THEN RAISE EXCEPTION 'Guard configuration incomplete' USING ERRCODE='42501'; END IF;
  SELECT count(*) INTO v_count FROM public.staff_members m JOIN public.staff_designations d ON d.id=m.designation_id JOIN public.organization_branches b ON b.id=m.branch_id WHERE m.user_id=v_user AND d.id='59dfce2a-e599-441b-8ed3-21e97a46625f' AND m.is_active AND d.is_active AND b.status='active';
+ IF v_marker AND NOT EXISTS(SELECT 1 FROM public.staff_members m JOIN public.staff_branch_assignments a ON a.staff_member_id=m.id AND a.branch_id=m.branch_id AND a.is_primary WHERE m.user_id=v_user AND m.designation_id='59dfce2a-e599-441b-8ed3-21e97a46625f' AND m.is_active) THEN RAISE EXCEPTION 'Guard branch assignment incomplete' USING ERRCODE='42501'; END IF;
  IF v_count<>1 THEN RAISE EXCEPTION 'Guard access unavailable' USING ERRCODE='42501'; END IF;
  RETURN jsonb_set(event,'{claims,role}',to_jsonb('sir_gate_user'::text),true);
 END;
