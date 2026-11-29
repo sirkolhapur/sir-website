@@ -1,5 +1,21 @@
 -- Upgrade only: requires previously installed gate schema, role, hook and storage policies.
 BEGIN;
+-- Fail before changing anything if the previously deployed gate baseline is missing.
+DO $preflight$
+DECLARE item text;
+BEGIN
+ IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='sir_gate_user' AND NOT rolbypassrls AND NOT rolsuper) THEN RAISE EXCEPTION 'Missing or unsafe guard role'; END IF;
+ FOREACH item IN ARRAY ARRAY['public.sir_gate_visits','public.sir_gate_movements','public.sir_gate_audit_log','public.staff_branch_assignments','public.staff_members','public.students','public.profiles','public.organization_branches','public.staff_designations','storage.objects'] LOOP
+ IF to_regclass(item) IS NULL THEN RAISE EXCEPTION 'Missing prerequisite relation: %',item; END IF;
+ END LOOP;
+ FOREACH item IN ARRAY ARRAY['public.sir_gate_require()','public.sir_gate_access_token_hook(jsonb)','public.sir_gate_verify()','public.sir_gate_record_movement(text,uuid,text,text)','public.sir_gate_visitor_entry(text,text,text,text)','public.sir_gate_visitor_exit(uuid)','public.sir_gate_list_visitors()','public.sir_gate_attach_photo(uuid)','public.sir_gate_dashboard_stats()','public.sir_gate_daily_register(date,text,integer,integer)','public.sir_is_admin()','public.sir_reception_require()'] LOOP
+ IF to_regprocedure(item) IS NULL THEN RAISE EXCEPTION 'Missing prerequisite function: %',item; END IF;
+ END LOOP;
+ IF NOT EXISTS(SELECT 1 FROM pg_policies WHERE schemaname='storage' AND tablename='objects' AND policyname='sir_gate_photo_read_boundary' AND permissive='RESTRICTIVE') THEN RAISE EXCEPTION 'Missing restrictive photo boundary'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM storage.buckets WHERE id='gate-visitor-photos' AND NOT public) THEN RAISE EXCEPTION 'Missing private visitor photo bucket'; END IF;
+END;
+$preflight$;
+
 -- guard-provisioning.sql
 CREATE OR REPLACE FUNCTION public.sir_gate_access_token_hook(event jsonb)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=''
