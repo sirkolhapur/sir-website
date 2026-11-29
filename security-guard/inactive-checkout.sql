@@ -8,6 +8,7 @@ BEGIN
  SELECT branch_id INTO STRICT v_branch FROM public.staff_members WHERE id=v_guard;
  IF char_length(v_query) NOT BETWEEN 3 AND 100 THEN RAISE EXCEPTION 'Invalid search'; END IF;
  v_digits:=regexp_replace(v_query,'[^0-9]','','g');
+ IF length(v_digits)=12 AND left(v_digits,2)='91' THEN v_digits:=substring(v_digits from 3); END IF;
  IF p_person_type='student' THEN
  RETURN (SELECT coalesce(jsonb_agg(to_jsonb(r)),'[]'::jsonb) FROM (
  SELECT s.id,s.full_name,s.student_uid AS identification_number,s.is_active,CASE WHEN NOT s.is_active THEN s.phone ELSE NULL END AS visitor_phone,
