@@ -2429,6 +2429,7 @@
     <button class="nav-btn" data-section="branches">Branches</button>
     <button class="nav-btn" data-section="staff">Staff Directory</button>
     <button class="nav-btn" data-section="staffAccess">Designations & Access</button>
+    <button class="nav-btn" data-section="gateMonitoring">Gate Monitoring</button>
 
     <button class="nav-btn active" data-section="overview">
       Dashboard
@@ -3264,6 +3265,7 @@
     </section>
 
     <!-- DESIGNATIONS AND ACCESS -->
+    <section class="section" id="gateMonitoring"><div class="page-header"><div><h1>Gate Monitoring</h1><p>Read-only campus occupancy and entry/exit register.</p></div></div><div class="panel" style="padding:20px"><button class="secondary-btn" id="gateBack" type="button">← Back to Dashboard</button><h3>Current campus occupancy</h3><p id="gateCounts">—</p><div style="display:flex;gap:12px;flex-wrap:wrap;align-items:end"><label>Branch <select id="gateBranch"></select></label><label>Register date <input id="gateDate" type="date"></label><button class="primary-btn" id="gateLoad" type="button">Refresh register</button></div><p id="gateStatus" role="status"></p><div style="overflow:auto"><table class="data-table"><thead><tr><th>Name</th><th>Type</th><th>Action</th><th>Time (IST)</th><th>Purpose</th></tr></thead><tbody id="gateRows"></tbody></table></div><button class="secondary-btn" id="gatePrev" disabled>Previous</button> <button class="secondary-btn" id="gateNext" disabled>Next</button></div></section>
     <section class="section" id="staffAccess">
       <div class="page-header"><div><h1>Designations & Access</h1><p>Manage the designation list. Application permissions are enforced by backend policies, not only by the interface.</p></div></div>
       <div class="panel" style="padding:20px;margin-bottom:18px"><h3>Add Designation</h3><div id="designationMessage" role="status" style="margin:10px 0"></div>
@@ -10545,5 +10547,6 @@ document.querySelector('.nav-btn[data-section="results"]')?.addEventListener("cl
 })();
 </script>
 
+<script src="security-guard/admin-monitoring.js"></script>
 </body>
 </html>
