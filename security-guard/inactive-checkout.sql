@@ -10,11 +10,10 @@ BEGIN
  v_digits:=regexp_replace(v_query,'[^0-9]','','g');
  IF p_person_type='student' THEN
  RETURN (SELECT coalesce(jsonb_agg(to_jsonb(r)),'[]'::jsonb) FROM (
- SELECT s.id,s.full_name,s.student_uid AS identification_number,s.is_active,
+ SELECT s.id,s.full_name,s.student_uid AS identification_number,s.is_active,CASE WHEN NOT s.is_active THEN s.phone ELSE NULL END AS visitor_phone,
  EXISTS(SELECT 1 FROM public.sir_gate_movements m WHERE m.student_id=s.id AND m.branch_id=v_branch AND m.exit_at IS NULL) AS is_inside
  FROM public.students s
- WHERE (s.is_active OR EXISTS(SELECT 1 FROM public.sir_gate_movements m WHERE m.student_id=s.id AND m.branch_id=v_branch AND m.exit_at IS NULL))
- AND (lower(s.student_uid)=lower(v_query) OR (v_query ~ '^[+0-9 ()-]+$' AND length(v_digits)=10 AND regexp_replace(coalesce(s.phone,''),'[^0-9]','','g') IN (v_digits,'91'||v_digits)))
+ WHERE (lower(s.student_uid)=lower(v_query) OR (v_query ~ '^[+0-9 ()-]+$' AND length(v_digits)=10 AND regexp_replace(coalesce(s.phone,''),'[^0-9]','','g') IN (v_digits,'91'||v_digits)))
  ORDER BY s.id LIMIT 5) r);
  ELSIF p_person_type='staff' THEN
  RETURN (SELECT coalesce(jsonb_agg(to_jsonb(r)),'[]'::jsonb) FROM (
