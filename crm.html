@@ -272,10 +272,14 @@ function vScript() {
 }
 
 // ------------------------------------------------------------ drawer
+let drawerRequest = 0;
 async function openLead(id) {
   const l = S.leads.find((x) => x.id === id); if (!l) return;
-  const d = $("drawer"); d.classList.remove("hide");
-  const { data: acts } = await sb.from("admission_activities").select("*").eq("admission_id", id).order("created_at", { ascending: false }).limit(200);
+  const d = $("drawer"), request = ++drawerRequest; d.classList.remove("hide");
+  delete d.dataset.id;
+  d.innerHTML = `<div class="panel"><button class="btn sm" data-close="1">← Back</button><p>Loading conversation history…</p></div>`;
+  const { data: acts, error: historyError } = await sb.from("admission_activities").select("*").eq("admission_id", id).order("created_at", { ascending: false }).limit(200);
+  if (request !== drawerRequest || d.classList.contains("hide") || !S.me) return;
   const p = phone91(l.phone);
   const hi = (t) => encodeURIComponent(t);
   const who = l.parent_name ? `Namaste ${l.parent_name}` : "Namaste";
@@ -285,10 +289,12 @@ async function openLead(id) {
     ["Follow-up", `${who}, just following up on ${l.student_name}'s admission enquiry at SIR Kolhapur. Do you have any questions I can help with?`],
     ["Scholarship test", `${who}, ${l.student_name} can appear for the SAGE Talent Hunt scholarship test at SIR Kolhapur. Shall I share the registration details?`],
   ];
-  d.innerHTML = `<div class="panel"><div class="dhead"><div><h2>${esc(l.student_name)}</h2><small>${esc([l.parent_name && "Parent: " + l.parent_name, l.student_class, l.school_name].filter(Boolean).join(" · "))}</small></div><button class="btn sm x" data-close="1">✕</button></div>
+  d.innerHTML = `<div class="panel"><div class="dhead"><div><h2>${esc(l.student_name)}</h2><small>${esc([l.parent_name && "Parent: " + l.parent_name, l.student_class, l.school_name].filter(Boolean).join(" · "))}</small></div><button class="btn sm x" data-close="1">← Back</button></div>
     <div class="facts"><span class="pill ${esc(l.status)}">${esc(STAGE[l.status])}</span><span>📞 ${esc(l.phone || "—")}</span>${l.email ? `<span>✉ ${esc(l.email)}</span>` : ""}<span>Source: ${esc(SOURCE[l.source] || l.source)}</span><span>Received ${fmt(l.created_at)}</span>${isLead() ? `<span>Counsellor: ${esc(nameOf(l.assigned_to))}</span>` : ""}</div>
     ${l.message ? `<div class="card" style="padding:12px"><small style="color:var(--muted)">Enquiry message</small><p>${esc(l.message)}</p></div>` : ""}
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">${l.phone ? `<a class="btn gold" href="tel:${esc(l.phone)}">📞 Call now</a>` : ""}${!l.assigned_to && S.me.role === "counsellor" ? `<button class="btn" data-pick="${esc(l.id)}">Take this enquiry</button>` : ""}</div>
+    <div class="card"><h3>Conversation history</h3><small>Latest 200 activities · Internal notes and logged contacts</small><div class="timeline">${historyError ? `<div class="empty">Could not load conversation history. <button class="btn sm" data-open="${esc(id)}">Retry</button></div>` : (acts || []).map((a) => `<div class="ev ${esc(a.kind)}"><b>${esc(evTitle(a))}</b>${a.interest ? ` <span class="pill ${esc(a.interest)}">${esc(INT[a.interest] || a.interest)}</span>` : ""}${a.note ? `<div>${esc(a.note)}</div>` : ""}<small>${fmt(a.created_at)} · ${esc(a.actor_name || "")}</small></div>`).join("") || '<div class="empty">No activity yet.</div>'}</div></div>
+    <form class="card" id="noteForm"><h3>Add conversation note</h3><label>Internal note<textarea name="note" required maxlength="2000" placeholder="What did the student or parent say?"></textarea></label><button class="btn gold" type="submit">Save note</button></form>
     <form class="card" id="callForm"><h3>After the call — save what happened</h3><div class="ask">How did the call go?</div><div class="outcomes">${OUTCOMES.filter(([v]) => !(S.hasInterest && v === "not_interested")).map(([v, t]) => `<button type="button" data-outcome="${v}">${t}</button>`).join("")}</div>
       ${S.hasInterest ? `<div class="ask">Is the student interested?</div><div class="outcomes">${INTEREST.map(([v, t]) => `<button type="button" data-interest="${v}">${t}</button>`).join("")}</div>` : ""}
       <label>Note — what was discussed<textarea name="note" maxlength="2000" placeholder="What they said, doubts, fees, timing…"></textarea></label>
@@ -306,14 +312,13 @@ async function openLead(id) {
       ${isLead() ? `<label>Counsellor<select name="assigned_to"><option value="">Unassigned</option>${S.counsellors.map((c) => `<option value="${esc(c.id)}"${c.id === l.assigned_to ? " selected" : ""}>${esc(c.full_name)} (${c.open_leads} open)</option>`).join("")}</select></label>` : ""}
       <label style="grid-column:1/-1">Add a note<input name="note" maxlength="2000" placeholder="Optional note for the timeline"></label></div>
       <button class="btn gold" type="submit" style="margin-top:10px">Save</button></form>
-    <div class="card"><h3>Timeline</h3><div class="timeline">${(acts || []).map((a) => `<div class="ev ${esc(a.kind)}"><b>${esc(evTitle(a))}</b>${a.interest ? ` <span class="pill ${esc(a.interest)}">${esc(INT[a.interest] || a.interest)}</span>` : ""}${a.note ? `<div>${esc(a.note)}</div>` : ""}<small>${fmt(a.created_at)} · ${esc(a.actor_name || "")}</small></div>`).join("") || '<div class="empty">No activity yet.</div>'}</div></div>
     ${S.me.role === "admin" ? `<button class="btn sm danger" data-delete="${esc(l.id)}">Delete this enquiry (test / duplicate)</button>` : ""}</div>`;
   d.dataset.id = id;
 }
 function evTitle(a) {
   if (a.kind === "call") return "Call — " + ((OUTCOMES.find((o) => o[0] === a.outcome) || [0, a.outcome || "logged"])[1]);
   if (a.kind === "stage") return "Stage → " + (STAGE[a.outcome] || a.outcome);
-  return { whatsapp: "WhatsApp sent" + (a.outcome ? " — " + a.outcome : ""), note: "Note", assign: "Assignment", created: "Enquiry received", visit: "Visit", demo: "Demo" }[a.kind] || a.kind;
+  return { whatsapp: "WhatsApp chat opened (delivery unverified)" + (a.outcome ? " — " + a.outcome : ""), note: "Note", assign: "Assignment", created: "Enquiry received", visit: "Visit", demo: "Demo" }[a.kind] || a.kind;
 }
 const toLocal = (v) => { const d = new Date(v); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
 function quickTime(k) {
@@ -325,7 +330,7 @@ function quickTime(k) {
   if (d.getHours() >= 21) { d.setDate(d.getDate() + 1); d.setHours(10, 0, 0, 0); }
   return k === "none" ? "" : toLocal(d);
 }
-async function refreshAfter(id) { await load(); paint(); if (id) openLead(id); }
+async function refreshAfter(id) { await load(); paint(); if (id && $("drawer").dataset.id === id && !$("drawer").classList.contains("hide")) await openLead(id); }
 
 // ------------------------------------------------------------ reminders
 // Browser notifications while the CRM is open (a tab in the background is enough).
@@ -430,6 +435,21 @@ async function logActivity(id, kind, outcome, note, reopen) {
 }
 document.addEventListener("submit", async (e) => {
   const f = e.target; const id = $("drawer").dataset.id;
+  if (f.id === "noteForm") {
+    e.preventDefault();
+    if (!id || f.dataset.saving) return;
+    const note = f.note.value.trim(); if (!note) return toast("Enter a note.");
+    f.dataset.saving = "1"; const button = f.querySelector("button[type=submit]"); button.disabled = true;
+    try {
+      const {data, error} = await sb.auth.getUser();
+      if (error || !data.user) return toast("Please sign in again.");
+      const r = await sb.from("admission_activities").insert({admission_id:id,kind:"note",note,actor_user_id:data.user.id});
+      if (r.error) return toast("Note not saved: " + r.error.message);
+      f.note.value = ""; toast("Note saved to conversation history"); await refreshAfter(id);
+    } catch (_) { toast("Could not confirm note save. Check history before retrying."); }
+    finally { delete f.dataset.saving; button.disabled = false; }
+    return;
+  }
   if (f.id === "callForm") {
     e.preventDefault();
     if (!f.dataset.outcome) return toast("Choose how the call went.");
@@ -462,7 +482,12 @@ document.addEventListener("submit", async (e) => {
     const r = await sb.from("admissions").update(patch).eq("id", id);
     if (r.error) return toast(r.error.message);
     const note = String(fd.get("note") || "").trim();
-    if (note) await sb.from("admission_activities").insert({ admission_id: id, kind: "note", note, actor_user_id: (await sb.auth.getUser()).data.user.id });
+    if (note) {
+      const auth = await sb.auth.getUser();
+      if (auth.error || !auth.data.user) return toast("Details saved; note not saved. Please sign in again.");
+      const saved = await sb.from("admission_activities").insert({ admission_id: id, kind: "note", note, actor_user_id: auth.data.user.id });
+      if (saved.error) return toast("Details saved; note not saved: " + saved.error.message);
+    }
     toast("Saved"); return refreshAfter(id);
   }
   if (f.id === "addForm") {
