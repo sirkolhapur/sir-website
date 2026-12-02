@@ -1064,6 +1064,11 @@ async function openLead(id) {
       <label style="margin-top:8px">Next contact date and time<input name="next" type="datetime-local" value="${l.next_follow_up_at && new Date(l.next_follow_up_at) > new Date() ? toLocal(l.next_follow_up_at) : ""}"></label>
       <div class="quick"><button type="button" data-in="2h">Today (+2 hours)</button><button type="button" data-in="tom">Tomorrow 10 am</button><button type="button" data-in="3d">In 3 days</button><button type="button" data-in="7d">In a week</button><button type="button" data-in="none">No follow-up</button></div>
       <button class="btn gold" type="submit" style="margin-top:8px">Save conversation</button></form>
+    </div><div id="profileFollowup" hidden>
+    <form class="card" id="followupForm"><label>Next follow-up (IST)<input name="next" type="datetime-local" value="${l.next_follow_up_at ? toLocal(l.next_follow_up_at) : ""}"></label>
+    <div class="quick"><button type="button" data-followup-time="2h">Today (+2 hours)</button><button type="button" data-followup-time="tom">Tomorrow 10 am</button><button type="button" data-followup-time="3d">In 3 days</button><button type="button" data-followup-time="7d">In a week</button><button type="button" data-followup-time="none">No follow-up</button></div>
+    <button class="btn gold" type="submit" ${!OPEN.includes(l.status)||l.crm_held_at?"disabled":""}>Save follow-up</button>
+    ${!OPEN.includes(l.status)||l.crm_held_at?"<p>Only active enquiries can be scheduled.</p>":""}</form>
     </div><div id="profileWhatsApp" hidden>
     ${p ? `<a class="btn green" href="https://wa.me/${esc(p)}" target="_blank" rel="noopener" data-wa="opened chat">Open WhatsApp</a>` : ""}
     <div class="card"><h3>WhatsApp</h3>${p ? `<div class="wa">${T.map(([t, m]) => `<a target="_blank" rel="noopener" href="https://wa.me/${esc(p)}?text=${hi(m)}" data-wa="${esc(t)}">${esc(t)} ↗</a>`).join("")}</div>` : '<div class="empty">No phone number.</div>'}</div>
@@ -1236,7 +1241,7 @@ $("remindBtn").onclick = async () => {
 // ------------------------------------------------------------ events
 document.addEventListener("click", async (e) => {
   if (e.target.closest("[data-stop]")) { const a = e.target.closest("[data-stop]"); if (a.textContent === "WA") logActivity(a.dataset.leadId || a.closest("[data-open]").dataset.open, "whatsapp", "opened chat", null, false); return; }
-  const t = e.target.closest("[data-tab],[data-go],[data-open],[data-close],[data-outcome],[data-in],[data-voice],[data-claim-next],[data-wa],[data-interest],[data-archive],[data-restore],[data-profile-section],[data-board-page],[data-board-retry],[data-home-page],[data-task-page],[data-hold],[data-enrol],[data-communication],[data-resolve],[data-media],[data-consent],[data-campaign],[data-export-report],[data-archive-page],[data-bulk],[data-report-dimension],[data-directory]");
+  const t = e.target.closest("[data-tab],[data-go],[data-open],[data-close],[data-outcome],[data-in],[data-voice],[data-claim-next],[data-wa],[data-interest],[data-archive],[data-restore],[data-profile-section],[data-followup-time],[data-board-page],[data-board-retry],[data-home-page],[data-task-page],[data-hold],[data-enrol],[data-communication],[data-resolve],[data-media],[data-consent],[data-campaign],[data-export-report],[data-archive-page],[data-bulk],[data-report-dimension],[data-directory]");
   if (!t) { if (e.target.id === "drawer") closeLead(); return; }
   if (t.dataset.bulk && !t.disabled && isLead()) {
     if (t.dataset.bulk==="import") return importBulk();
@@ -1331,14 +1336,16 @@ document.addEventListener("click", async (e) => {
     const titles={call:"Call",whatsapp:"WhatsApp",followup:"Follow-up",details:"Student details"};
     if(!titles[action]) return;
     $("profileActionTitle").textContent=titles[action];
-    $("profileCall").hidden=action!=="call" && action!=="followup";
+    $("profileCall").hidden=action!=="call";
+    $("profileFollowup").hidden=action!=="followup";
     $("profileWhatsApp").hidden=action!=="whatsapp";
     $("profileDetails").hidden=$("profileMoreDetails").hidden=action!=="details";
     if(!dialog.open) dialog.showModal();
     dialog.scrollTop=0;
-    if(action==="followup") $("callForm").elements.next.focus();
+    if(action==="followup") $("followupForm").elements.next.focus();
     return;
   }
+  if(t.dataset.followupTime){$("followupForm").elements.next.value=quickTime(t.dataset.followupTime);return;}
   if (t.dataset.close) return closeLead();
   if (t.dataset.outcome) { document.querySelectorAll("[data-outcome]").forEach((b) => {b.classList.toggle("on", b === t); b.setAttribute("aria-pressed",String(b===t));}); const f = $("callForm"); f.dataset.outcome = t.dataset.outcome;
     const def = { not_answered: "2h", switched_off: "2h", call_back: "tom", connected: "3d", wrong_number: "none", not_interested: "none" }[t.dataset.outcome]; f.next.value = quickTime(def); saveCallDraft(f); return; }
@@ -1485,7 +1492,7 @@ document.addEventListener("submit", async (e) => {
     e.preventDefault(); report.start=f.elements.start.value; report.end=f.elements.end.value;
     return loadReport();
   }
-  if (["noteForm","callForm","editForm"].includes(f.id) && (!id || !$("drawer").contains(f) || $("drawer").classList.contains("hide"))) { e.preventDefault(); return; }
+  if (["noteForm","callForm","editForm","followupForm"].includes(f.id) && (!id || !$("drawer").contains(f) || $("drawer").classList.contains("hide"))) { e.preventDefault(); return; }
   if (f.id === "noteForm") {
     e.preventDefault();
     if (!id || f.dataset.saving) return;
@@ -1528,6 +1535,29 @@ document.addEventListener("submit", async (e) => {
       }
     } catch (_) { toast("Could not confirm note save. Check history before retrying."); }
     finally { delete f.dataset.saving; button.disabled = false; }
+    return;
+  }
+  if(f.id==="followupForm"){
+    e.preventDefault();
+    if(f.dataset.saving) return;
+    const next=f.elements.next.value?fromLocal(f.elements.next.value):null;
+    if(next && new Date(next)<=new Date()) return toast("Choose a future follow-up time.");
+    const revision=$("drawer").dataset.revision,actor=S.me;
+    const signature=JSON.stringify({revision,next});
+    const key="followup:"+id;
+    let pending=draftStore.get(key);
+    if(pending?.signature!==signature){pending={signature,requestId:crypto.randomUUID()};draftStore.set(key,pending);}
+    f.dataset.saving="1";
+    const button=f.querySelector("button[type=submit]");button.disabled=true;
+    try{
+      const r=await sb.rpc("crm_schedule_followup_v1",{p_request:pending.requestId,p_id:id,p_revision:revision,p_next:next});
+      if(actor!==S.me)return;
+      if(r.error)return toast(r.error.message);
+      if(!r.data)return toast("The enquiry changed. Reopen it before scheduling.");
+      draftStore.delete(key);
+      toast("Follow-up saved");await refreshAfter(id);
+    }catch{toast("Save not confirmed. Retry without changing the form.");}
+    finally{delete f.dataset.saving;button.disabled=false;}
     return;
   }
   if (f.id === "callForm") {
