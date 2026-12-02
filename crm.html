@@ -324,11 +324,27 @@ function vScript() {
 // ------------------------------------------------------------ drawer
 let drawerRequest = 0;
 async function openLead(id) {
-  const l = directory.rows.find((x)=>x.id===id) || S.leads.find((x) => x.id === id); if (!l) return;
+  const l = S.leads.find((x) => x.id === id) || directory.rows.find((x)=>x.id===id); if (!l) return;
   const d = $("drawer"), request = ++drawerRequest; d.classList.remove("hide");
   delete d.dataset.id;
   d.innerHTML = `<div class="panel"><button class="btn sm" data-close="1">← Back</button><p>Loading conversation history…</p></div>`;
-  const { data: acts, error: historyError } = await sb.from("admission_activities").select("*").eq("admission_id", id).order("created_at", { ascending: false }).limit(200);
+  let acts=[], historyError=null;
+  try {
+    let cursor=null;
+    while (request===drawerRequest && !d.classList.contains("hide") && S.me) {
+      let q=sb.from("admission_activities").select("*").eq("admission_id",id).order("id",{ascending:false}).limit(200);
+      if(cursor!==null) q=q.lt("id",cursor);
+      const r=await q;
+      if(r.error){historyError=r.error;break;}
+      const batch=r.data||[];
+      if(!batch.length)break;
+      acts.push(...batch);
+      const next=batch[batch.length-1].id;
+      if(next===cursor || next==null){historyError={message:"History pagination failed"};break;}
+      cursor=next;
+    }
+    acts.sort((a,b)=>new Date(b.created_at)-new Date(a.created_at)||Number(b.id)-Number(a.id));
+  } catch(e){historyError={message:"Unable to load conversation history"};}
   if (request !== drawerRequest || d.classList.contains("hide") || !S.me) return;
   const p = phone91(l.phone);
   const hi = (t) => encodeURIComponent(t);
@@ -343,7 +359,7 @@ async function openLead(id) {
     <div class="facts"><span class="pill ${esc(l.status)}">${esc(STAGE[l.status])}</span><span>📞 ${esc(l.phone || "—")}</span>${l.email ? `<span>✉ ${esc(l.email)}</span>` : ""}<span>Source: ${esc(SOURCE[l.source] || l.source)}</span><span>Received ${fmt(l.created_at)}</span>${isLead() ? `<span>Counsellor: ${esc(nameOf(l.assigned_to))}</span>` : ""}</div>
     ${l.message ? `<div class="card" style="padding:12px"><small style="color:var(--muted)">Enquiry message</small><p>${esc(l.message)}</p></div>` : ""}
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">${l.phone ? `<a class="btn gold" href="tel:${esc(l.phone)}">📞 Call now</a>` : ""}${!l.assigned_to && S.me.role === "counsellor" ? `<button class="btn" data-pick="${esc(l.id)}">Take this enquiry</button>` : ""}</div>
-    <div class="card"><h3>Conversation history</h3><small>Latest 200 activities · Internal notes and logged contacts</small><div class="timeline">${historyError ? `<div class="empty">Could not load conversation history. <button class="btn sm" data-open="${esc(id)}">Retry</button></div>` : (acts || []).map((a) => `<div class="ev ${esc(a.kind)}"><b>${esc(evTitle(a))}</b>${a.interest ? ` <span class="pill ${esc(a.interest)}">${esc(INT[a.interest] || a.interest)}</span>` : ""}${a.note ? `<div>${esc(a.note)}</div>` : ""}<small>${fmt(a.created_at)} · ${esc(a.actor_name || "")}</small></div>`).join("") || '<div class="empty">No activity yet.</div>'}</div></div>
+    <div class="card"><h3>Conversation history</h3><small>Complete history · Internal notes and logged contacts</small><div class="timeline">${historyError ? `<div class="empty">Could not load conversation history. <button class="btn sm" data-open="${esc(id)}">Retry</button></div>` : (acts || []).map((a) => `<div class="ev ${esc(a.kind)}"><b>${esc(evTitle(a))}</b>${a.interest ? ` <span class="pill ${esc(a.interest)}">${esc(INT[a.interest] || a.interest)}</span>` : ""}${a.note ? `<div>${esc(a.note)}</div>` : ""}<small>${fmt(a.created_at)} · ${esc(a.actor_name || "")}</small></div>`).join("") || '<div class="empty">No activity yet.</div>'}</div></div>
     <form class="card" id="noteForm"><h3>Add conversation note</h3><label>Internal note<textarea name="note" required maxlength="2000" placeholder="What did the student or parent say?"></textarea></label><button class="btn gold" type="submit">Save note</button></form>
     <form class="card" id="callForm"><h3>After the call — save what happened</h3><div class="ask">How did the call go?</div><div class="outcomes">${OUTCOMES.filter(([v]) => !(S.hasInterest && v === "not_interested")).map(([v, t]) => `<button type="button" data-outcome="${v}">${t}</button>`).join("")}</div>
       ${S.hasInterest ? `<div class="ask">Is the student interested?</div><div class="outcomes">${INTEREST.map(([v, t]) => `<button type="button" data-interest="${v}">${t}</button>`).join("")}</div>` : ""}
@@ -516,6 +532,7 @@ async function logActivity(id, kind, outcome, note, reopen) {
 }
 document.addEventListener("submit", async (e) => {
   const f = e.target; const id = $("drawer").dataset.id;
+  if (["noteForm","callForm","editForm"].includes(f.id) && (!id || !$("drawer").contains(f) || $("drawer").classList.contains("hide"))) { e.preventDefault(); return; }
   if (f.id === "noteForm") {
     e.preventDefault();
     if (!id || f.dataset.saving) return;
