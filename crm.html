@@ -163,7 +163,7 @@ $("loginForm").addEventListener("submit", async (e) => {
   if (error) return showLogin("Wrong Login ID or password.");
   $("loginPassword").value = ""; enter();
 });
-$("logoutBtn").onclick = async () => { stopReminders(); await sb.auth.signOut(); S.me = null; S.leads = []; S.archived = []; S.archiveError = ""; S.tab = "today"; $("view").innerHTML = ""; $("drawer").innerHTML = ""; $("drawer").classList.add("hide"); showLogin(); };
+$("logoutBtn").onclick = async () => { stopReminders(); await sb.auth.signOut(); S.me = null; ++directory.seq; clearTimeout(directoryTimer); directory.rows=[]; directory.total=0; S.leads = []; S.archived = []; S.archiveError = ""; S.tab = "today"; $("view").innerHTML = ""; $("drawer").innerHTML = ""; $("drawer").classList.add("hide"); showLogin(); };
 sb.auth.getSession().then(({ data }) => { if (data?.session) enter(); });
 
 // ------------------------------------------------------------- data
@@ -246,16 +246,37 @@ function vToday() {
     (unassigned.length ? sec(isLead() ? "Unassigned — assign to a counsellor" : "Unassigned — you can pick these", unassigned, "") : "");
 }
 const sec = (t, list, emptyMsg) => `<div class="card"><h3>${t} <span class="pill">${list.length}</span></h3>${list.length ? list.map(row).join("") : `<div class="empty">${emptyMsg}</div>`}</div>`;
+const directory = {rows:[],page:0,total:0,loading:false,error:"",seq:0};
+let directoryTimer;
+async function loadDirectory(reset=false) {
+  if (reset) directory.page=0;
+  const seq=++directory.seq, f={...S.f}, actor=S.me;
+  directory.loading=true; directory.error=""; directory.rows=[];
+  if(S.tab==="all") paint();
+  try {
+    let q=sb.from("admissions").select("*",{count:"exact"}).is("archived_at",null);
+    if(f.stage==="open") q=q.in("status",OPEN); else if(f.stage) q=q.eq("status",f.stage);
+    if(f.source) q=q.eq("source",f.source);
+    if(f.interest) q=f.interest==="none"?q.is("interest",null):q.eq("interest",f.interest);
+    if(f.who) q=f.who==="none"?q.is("assigned_to",null):q.eq("assigned_to",f.who);
+    const term=f.q.trim().replace(/[^\p{L}\p{N} +@._-]/gu," ").replace(/_/g," ").trim();
+    if(term) q=q.or(["student_name","parent_name","phone","school_name"].map(k=>k+'.ilike."%'+term+'%"').join(","));
+    const r=await q.order("created_at",{ascending:false}).order("id",{ascending:false}).range(directory.page*50,directory.page*50+49);
+    if(seq!==directory.seq||actor!==S.me) return;
+    if(r.error) directory.error=r.error.message;
+    else {directory.rows=r.data||[];directory.total=r.count||0;}
+  } catch(e) {if(seq===directory.seq) directory.error="Unable to load enquiries";}
+  finally {if(seq===directory.seq&&actor===S.me){directory.loading=false;if(S.tab==="all"){const active=document.activeElement, pos=active?.dataset?.f==="q"?active.selectionStart:null;paint();if(pos!==null){const n=document.querySelector('[data-f="q"]');n?.focus();n?.setSelectionRange(pos,pos);}}}}
+}
 function vAll() {
   const f = S.f;
-  let list = S.leads.filter((l) => (f.stage === "open" ? OPEN.includes(l.status) : !f.stage || l.status === f.stage) && (!f.source || l.source === f.source) && (!f.interest || (f.interest === "none" ? !l.interest : l.interest === f.interest)) && (!f.who || (f.who === "none" ? !l.assigned_to : l.assigned_to === f.who)) &&
-    (!f.q || `${l.student_name} ${l.parent_name || ""} ${l.phone || ""} ${l.school_name || ""}`.toLowerCase().includes(f.q.toLowerCase())));
+  const list = directory.rows;
   return `<div class="filters"><label>Stage<select data-f="stage"><option value="open"${f.stage === "open" ? " selected" : ""}>Open (New, Contacted, Demo)</option><option value=""${!f.stage ? " selected" : ""}>All</option>${STAGES.map(([v, l]) => `<option value="${v}"${f.stage === v ? " selected" : ""}>${l}</option>`).join("")}</select></label>
     <label>Source<select data-f="source"><option value="">All sources</option>${SOURCES.map(([v, l]) => `<option value="${v}"${f.source === v ? " selected" : ""}>${l}</option>`).join("")}</select></label>
     ${S.hasInterest ? `<label>Interest<select data-f="interest"><option value="">Any</option><option value="none"${f.interest === "none" ? " selected" : ""}>Not asked yet</option>${INTEREST.map(([v, l]) => `<option value="${v}"${f.interest === v ? " selected" : ""}>${l}</option>`).join("")}</select></label>` : ""}
     ${isLead() ? `<label>Counsellor<select data-f="who"><option value="">Everyone</option><option value="none"${f.who === "none" ? " selected" : ""}>Unassigned</option>${S.counsellors.map((c) => `<option value="${esc(c.id)}"${f.who === c.id ? " selected" : ""}>${esc(c.full_name)}</option>`).join("")}</select></label>` : "<span></span>"}
     <label>Search<input data-f="q" value="${esc(f.q)}" placeholder="Name, phone, school"></label></div>` +
-    (list.length ? list.map(row).join("") : `<div class="empty">No enquiries match.</div>`);
+    (directory.loading ? '<div class="empty">Loading enquiries…</div>' : directory.error ? `<div class="empty">${esc(directory.error)} <button data-directory="retry">Retry</button></div>` : (list.length ? list.map(row).join("") : '<div class="empty">No enquiries match.</div>') + `<div class="filters"><button class="btn sm" data-directory="prev" ${directory.page===0?"disabled":""}>Previous</button><span>Page ${directory.page+1} · ${directory.total} matches</span><button class="btn sm" data-directory="next" ${(directory.page+1)*50>=directory.total?"disabled":""}>Next</button></div>`);
 }
 function vBoard() {
   return `<div class="board">${STAGES.map(([st, label]) => { const items = S.leads.filter((l) => l.status === st); return `<div class="col"><h4>${label} <i>${items.length}</i></h4>${items.slice(0, S.boardLimits?.[st] || 60).map((l) => `<div class="mini" data-open="${esc(l.id)}"><b>${esc(l.student_name)}</b><small>${esc(l.course_interest || SOURCE[l.source] || "")}${isLead() ? " · " + esc(nameOf(l.assigned_to)) : ""}</small></div>`).join("") || '<div class="empty">—</div>'}${items.length > (S.boardLimits?.[st] || 60) ? `<button class="btn sm" data-board-more="${esc(st)}">Show more (${items.length - (S.boardLimits?.[st] || 60)} remaining)</button>` : ""}</div>`; }).join("")}</div>`;
@@ -303,7 +324,7 @@ function vScript() {
 // ------------------------------------------------------------ drawer
 let drawerRequest = 0;
 async function openLead(id) {
-  const l = S.leads.find((x) => x.id === id); if (!l) return;
+  const l = directory.rows.find((x)=>x.id===id) || S.leads.find((x) => x.id === id); if (!l) return;
   const d = $("drawer"), request = ++drawerRequest; d.classList.remove("hide");
   delete d.dataset.id;
   d.innerHTML = `<div class="panel"><button class="btn sm" data-close="1">← Back</button><p>Loading conversation history…</p></div>`;
@@ -359,7 +380,7 @@ function quickTime(k) {
   if (d.getHours() >= 21) { d.setDate(d.getDate() + 1); d.setHours(10, 0, 0, 0); }
   return k === "none" ? "" : toLocal(d);
 }
-async function refreshAfter(id) { await load(); paint(); if (id && $("drawer").dataset.id === id && !$("drawer").classList.contains("hide")) await openLead(id); }
+async function refreshAfter(id) { await load(); if(S.tab==="all") await loadDirectory(); else paint(); if (id && $("drawer").dataset.id === id && !$("drawer").classList.contains("hide")) await openLead(id); }
 
 // ------------------------------------------------------------ reminders
 // Browser notifications while the CRM is open (a tab in the background is enough).
@@ -440,10 +461,11 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("mess
 // ------------------------------------------------------------ events
 document.addEventListener("click", async (e) => {
   if (e.target.closest("[data-stop]")) { const a = e.target.closest("[data-stop]"); if (a.textContent === "WA") logActivity(a.closest("[data-open]").dataset.open, "whatsapp", "opened chat", null, false); return; }
-  const t = e.target.closest("[data-tab],[data-go],[data-open],[data-close],[data-outcome],[data-in],[data-pick],[data-wa],[data-interest],[data-archive],[data-restore],[data-board-more]");
+  const t = e.target.closest("[data-tab],[data-go],[data-open],[data-close],[data-outcome],[data-in],[data-pick],[data-wa],[data-interest],[data-archive],[data-restore],[data-board-more],[data-directory]");
   if (!t) { if (e.target.id === "drawer") $("drawer").classList.add("hide"); return; }
-  if (t.dataset.tab) { S.tab = t.dataset.tab; return paint(); }
-  if (t.dataset.go) { S.tab = t.dataset.go; if (t.dataset.go === "all") S.f.stage = "open"; return paint(); }
+  if (t.dataset.directory) { if(t.disabled)return; if(t.dataset.directory==="next")directory.page++; if(t.dataset.directory==="prev")directory.page=Math.max(0,directory.page-1); return loadDirectory(); }
+  if (t.dataset.tab) { S.tab = t.dataset.tab; return S.tab==="all"?loadDirectory(true):paint(); }
+  if (t.dataset.go) { S.tab = t.dataset.go; if (t.dataset.go === "all") { S.f.stage = "open"; return loadDirectory(true); } return paint(); }
   if (t.dataset.open) return openLead(t.dataset.open);
   if (t.dataset.close) return $("drawer").classList.add("hide");
   if (t.dataset.outcome) { document.querySelectorAll("[data-outcome]").forEach((b) => b.classList.toggle("on", b === t)); const f = $("callForm"); f.dataset.outcome = t.dataset.outcome;
@@ -578,8 +600,8 @@ document.addEventListener("submit", async (e) => {
     return;
   }
 });
-document.addEventListener("input", (e) => { const k = e.target.dataset?.f; if (k === "q") { S.f.q = e.target.value; const pos = e.target.selectionStart; paint(); const n = document.querySelector('[data-f="q"]'); n.focus(); n.setSelectionRange(pos, pos); } });
-document.addEventListener("change", (e) => { const k = e.target.dataset?.f; if (k && k !== "q") { S.f[k] = e.target.value; paint(); } });
+document.addEventListener("input", (e) => { if(e.target.dataset?.f==="q"){S.f.q=e.target.value; ++directory.seq; clearTimeout(directoryTimer); directoryTimer=setTimeout(()=>{if(S.me&&S.tab==="all")loadDirectory(true);},350);} });
+document.addEventListener("change", (e) => { const k = e.target.dataset?.f; if (k && k !== "q") { S.f[k] = e.target.value; loadDirectory(true); } });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("drawer").classList.add("hide"); });
 </script>
 </body>
