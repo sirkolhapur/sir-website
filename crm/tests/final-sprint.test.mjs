@@ -78,3 +78,22 @@ test("AiSensy ambiguous server failure does not request automatic retry",async()
   const adapter=createAiSensyProvider({apiKey:"synthetic",campaigns:{"welcome:en":{name:"test",paramCount:0}},transport:async()=>new Response(null,{status:502})});
   await assert.rejects(adapter.sendTemplate(job),error=>error.retryable===undefined);
 });
+
+import {runAiSensyQueue,prepareAiSensyJob} from "../aisensy-worker.mjs";
+test("AiSensy queue maps lead data and does not invent a delivery receipt",async()=>{
+  const campaigns={"welcome:en":{name:"welcome_campaign",paramCount:2,fields:["parent_name","student_name"]}};
+  const job={lease_token:"synthetic-lease",template_name:"welcome",language:"en",to:"919999999999",student_name:"Student",parent_name:"Parent"};
+  const calls=[];
+  const rpc=async(name,args)=>{calls.push({name,args});return name==="crm_lease_aisensy_messages"?[job]:true;};
+  const provider={sendTemplate:async(payload)=>{assert.deepEqual(payload.templateParams,["Parent","Student"]);return {accepted:true,messageId:null};}};
+  assert.deepEqual(await runAiSensyQueue({rpc,provider,campaigns}),{processed:1});
+  assert.deepEqual(calls[1],{name:"crm_finish_aisensy_message",args:{p_token:"synthetic-lease",p_outcome:"accepted"}});
+  assert.throws(()=>prepareAiSensyJob({...job,parent_name:null},campaigns),{retryable:false});
+});
+test("AiSensy queue leaves ambiguous transport failures unknown",async()=>{
+  const campaigns={"welcome:en":{name:"welcome_campaign",paramCount:0,fields:[]}};
+  const job={lease_token:"synthetic",template_name:"welcome",language:"en",to:"919999999999",student_name:"Student"};
+  const outcomes=[];
+  await runAiSensyQueue({campaigns,rpc:async(name,args)=>name==="crm_lease_aisensy_messages"?[job]:outcomes.push(args.p_outcome),provider:{sendTemplate:async()=>{throw new Error("timeout");}}});
+  assert.deepEqual(outcomes,["unknown"]);
+});
