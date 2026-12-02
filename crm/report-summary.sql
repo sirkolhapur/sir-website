@@ -1,4 +1,5 @@
 begin;
+create index if not exists crm_activity_report_period on public.admission_activities(created_at desc);
 create or replace function public.crm_report_summary(p_start date default null,p_end date default null)
 returns jsonb language plpgsql stable security invoker set search_path='' as $$
 declare
@@ -28,6 +29,17 @@ begin
     ) groups(dimension,label)
     where nullif(label,'') is not null
     group by dimension,label
+  ), daily_activity as (
+    select (e.created_at at time zone 'Asia/Kolkata')::date as day,
+      e.actor_user_id, max(nullif(to_jsonb(e)->>'actor_name','')) as employee,
+      count(*) as total,
+      count(*) filter(where e.kind::text='call') as calls
+    from public.admission_activities e
+    join public.admissions a on a.id=e.admission_id and a.archived_at is null
+    where (role_name in ('admin','lead') or e.actor_user_id=auth.uid())
+      and e.created_at >= coalesce(p_start,coalesce(p_end,(now() at time zone 'Asia/Kolkata')::date)-29)::timestamp at time zone 'Asia/Kolkata'
+      and (p_end is null or e.created_at < (p_end+1)::timestamp at time zone 'Asia/Kolkata')
+    group by 1,e.actor_user_id order by 1 desc,total desc,e.actor_user_id limit 50
   ), ranked as (
     select *, row_number() over(partition by dimension order by total desc,label) as rank,
       count(*) over(partition by dimension) as group_count from grouped
@@ -39,6 +51,7 @@ begin
     'admitted',count(*) filter(where status='approved'),
     'pending',count(*) filter(where status in ('new','contacted','processing') and next_follow_up_at is not null),
     'overdue',count(*) filter(where status in ('new','contacted','processing') and next_follow_up_at<now()),
+    'daily_activity',coalesce((select jsonb_agg(to_jsonb(d) order by day desc,total desc,actor_user_id) from daily_activity d),'[]'::jsonb),
     'groups',coalesce((select jsonb_agg(to_jsonb(r) order by dimension,rank) from ranked r where rank<=50),'[]'::jsonb)
   ) into results from filtered;
   return results;

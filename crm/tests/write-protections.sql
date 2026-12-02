@@ -91,6 +91,7 @@ begin
   assert (select count(*) from crm_followup_tasks where admission_id=lead and state='completed')=1;
   assert (select count(*) from crm_followup_tasks where admission_id=lead and state='pending' and scheduled_at=next_date)=1;
   assert (crm_report_summary()->>'interested')::int=1;
+  assert (crm_report_summary()->'daily_activity'->0->>'calls')::int=1;
   update admissions set status='approved' where id=lead returning admission_confirmed_at into saved_time;
   assert saved_time is not null;
   update admissions set admission_confirmed_at='2000-01-01' where id=lead;

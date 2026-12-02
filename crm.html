@@ -407,6 +407,16 @@ async function loadDirectory(reset=false) {
     if(f.stage==="open") q=q.in("status",OPEN); else if(f.stage) q=q.eq("status",f.stage);
     if(f.source) q=q.eq("source",f.source);
     if(f.interest) q=f.interest==="none"?q.is("interest",null):q.eq("interest",f.interest);
+    if(f.reportFrom) q=q.gte("created_at",fromLocal(f.reportFrom+"T00:00"));
+    if(f.reportThrough) {
+      const dayAfter=istDay(new Date(fromLocal(f.reportThrough+"T00:00")).getTime()+DAY);
+      q=q.lt("created_at",fromLocal(dayAfter+"T00:00"));
+    }
+    if(f.drill) {
+      const exact = {source:"source",school:"school_name",tehsil:"tehsil",course:"course_interest",lost_reason:"lost_reason",counsellor:"assigned_to",stage:"status"};
+      if (f.drill.dimension==="lost_reason") q=q.eq("status","rejected");
+      q=f.drill.dimension==="lost_reason" && f.drill.label==="Unknown" ? q.or("lost_reason.is.null,lost_reason.eq.Unknown") : q.eq(exact[f.drill.dimension],f.drill.label);
+    }
     if(f.who && isLead()) q=f.who==="none"?q.is("assigned_to",null):q.eq("assigned_to",f.who);
     for(const [filter,column] of [["class","student_class"],["course","course_interest"],["school","school_name"],["tehsil","tehsil"]]) {
       if (f[filter]?.trim()) q=q.ilike(column,"%"+f[filter].trim().replace(/[%_*]/g," ")+"%");
@@ -427,7 +437,9 @@ function vAll() {
   const list = directory.rows;
   const metrics=[["total","Total"],["new","New"],["interested","Interested"],["thinking","Thinking"],["not_interested","Not Interested"],["admitted","Admitted"]];
   const counts=`<div class="directoryCounts">${metrics.map(([key,label])=>`<span class="pill">${label} ${S.counts?.[key] ?? "—"}</span>`).join("")}</div>`;
-  return counts + `<button class="btn sm back" data-tab="board">Pipeline board</button><div class="filters"><label>Stage<select data-f="stage"><option value="open"${f.stage === "open" ? " selected" : ""}>Open (New, Contacted, Demo)</option><option value=""${!f.stage ? " selected" : ""}>All</option>${STAGES.map(([v, l]) => `<option value="${v}"${f.stage === v ? " selected" : ""}>${l}</option>`).join("")}</select></label>
+  const reportFilter=f.drill?`<div class="card">Report drill-down · ${esc(f.drill.title)}
+    <button class="btn sm" data-directory="clear-report">Clear report filter</button></div>`:"";
+  return counts + reportFilter + `<button class="btn sm back" data-tab="board">Pipeline board</button><div class="filters"><label>Stage<select data-f="stage"><option value="open"${f.stage === "open" ? " selected" : ""}>Open (New, Contacted, Demo)</option><option value=""${!f.stage ? " selected" : ""}>All</option>${STAGES.map(([v, l]) => `<option value="${v}"${f.stage === v ? " selected" : ""}>${l}</option>`).join("")}</select></label>
     <label>Source<select data-f="source"><option value="">All sources</option>${SOURCES.map(([v, l]) => `<option value="${v}"${f.source === v ? " selected" : ""}>${l}</option>`).join("")}</select></label>
     ${S.hasInterest ? `<label>Interest<select data-f="interest"><option value="">Any</option><option value="none"${f.interest === "none" ? " selected" : ""}>Not asked yet</option>${INTEREST.map(([v, l]) => `<option value="${v}"${f.interest === v ? " selected" : ""}>${l}</option>`).join("")}</select></label>` : ""}
     ${isLead() ? `<label>Counsellor<select data-f="who"><option value="">Everyone</option><option value="none"${f.who === "none" ? " selected" : ""}>Unassigned</option>${S.counsellors.map((c) => `<option value="${esc(c.id)}"${f.who === c.id ? " selected" : ""}>${esc(c.full_name)}</option>`).join("")}</select></label>` : "<span></span>"}
@@ -575,12 +587,19 @@ function vReports() {
   if (!data) return form;
   const dimensions = {stage:"Admission stage",source:"Source",counsellor:"Counsellor",school:"School",tehsil:"Tehsil",course:"Course",lost_reason:"Lost reason"};
   const metrics = [["Total","total"],["Contacted","contacted"],["Interested","interested"],["Admitted","admitted"],["Pending","pending"],["Overdue","overdue"]];
+  const activity=data.daily_activity || [];
   return form + `<div class="kpis">${metrics.map(([label,key])=>`<div class="kpi"><span>${label}</span><b>${data[key]}</b></div>`).join("")}</div>` +
     Object.entries(dimensions).map(([key,title])=>{
       const groups = data.groups.filter(group=>group.dimension===key);
       return `<div class="card"><h3>${title}</h3>${groups[0]?.group_count>50?'<p>Showing the top 50 groups.</p>':""}
-        ${groups.length? `<table><tr><th>${title}</th><th>Enquiries</th><th>Admitted</th></tr>${groups.map(({label,total,admitted})=>`<tr><td>${esc(key==="counsellor"?nameOf(label):key==="stage"?STAGE[label] || label:key==="source"?SOURCE[label] || label:label)}</td><td>${total}</td><td>${admitted}</td></tr>`).join("")}</table>` : '<p>No results.</p>'}</div>`;
-    }).join("");
+        ${groups.length? `<table><tr><th>${title}</th><th>Enquiries</th><th>Admitted</th></tr>${groups.map(({label,total,admitted})=>{
+          const name=key==="counsellor"?nameOf(label):key==="stage"?STAGE[label] || label:key==="source"?SOURCE[label] || label:label;
+          return `<tr><td><button class="btn sm" data-report-dimension="${key}" data-report-label="${esc(label)}" data-report-title="${esc(name)}">${esc(name)}</button></td><td>${total}</td><td>${admitted}</td></tr>`;
+        }).join("")}</table>` : '<p>No results.</p>'}</div>`;
+    }).join("") + `<div class="card"><h3>Daily employee activity</h3>
+    ${!report.start?`<p>Showing 30 days of activity through ${esc(report.end || istDay())} (IST).</p>`:""}
+    ${activity.length?`<table><tr><th>Day</th><th>Employee</th><th>Events</th><th>Calls</th></tr>
+      ${activity.map(({day,employee,total,calls})=>`<tr><td>${esc(day)}</td><td>${esc(employee || "Unknown employee")}</td><td>${total}</td><td>${calls}</td></tr>`).join("")}</table>`:"<p>No activity in this period.</p>"}</div>`;
 }
 function vScript() {
   return `<div class="card script"><h3>First call (within 2 hours)</h3><ol>
@@ -802,7 +821,7 @@ $("remindBtn").onclick = async () => {
 // ------------------------------------------------------------ events
 document.addEventListener("click", async (e) => {
   if (e.target.closest("[data-stop]")) { const a = e.target.closest("[data-stop]"); if (a.textContent === "WA") logActivity(a.closest("[data-open]").dataset.open, "whatsapp", "opened chat", null, false); return; }
-  const t = e.target.closest("[data-tab],[data-go],[data-open],[data-close],[data-outcome],[data-in],[data-claim-next],[data-wa],[data-interest],[data-archive],[data-restore],[data-profile-section],[data-board-page],[data-board-retry],[data-home-page],[data-task-page],[data-archive-page],[data-bulk],[data-directory]");
+  const t = e.target.closest("[data-tab],[data-go],[data-open],[data-close],[data-outcome],[data-in],[data-claim-next],[data-wa],[data-interest],[data-archive],[data-restore],[data-profile-section],[data-board-page],[data-board-retry],[data-home-page],[data-task-page],[data-archive-page],[data-bulk],[data-report-dimension],[data-directory]");
   if (!t) { if (e.target.id === "drawer") closeLead(); return; }
   if (t.dataset.bulk && !t.disabled && isLead()) {
     if (t.dataset.bulk==="import") return importBulk();
@@ -815,7 +834,18 @@ document.addEventListener("click", async (e) => {
     }
     return updateBulk();
   }
-  if (t.dataset.directory) { if(t.disabled)return; if(t.dataset.directory==="next")directory.page++; if(t.dataset.directory==="prev")directory.page=Math.max(0,directory.page-1); return loadDirectory(); }
+  if (t.dataset.reportDimension) {
+    S.f={stage:"",q:"",reportFrom:report.start,reportThrough:report.end,
+      drill:{dimension:t.dataset.reportDimension,label:t.dataset.reportLabel,title:t.dataset.reportTitle}};
+    S.tab="all";
+    return loadDirectory(true);
+  }
+  if (t.dataset.directory) { if(t.disabled)return;
+    if(t.dataset.directory==="clear-report"){
+      delete S.f.drill; delete S.f.reportFrom; delete S.f.reportThrough;
+      return loadDirectory(true);
+    }
+ if(t.dataset.directory==="next")directory.page++; if(t.dataset.directory==="prev")directory.page=Math.max(0,directory.page-1); return loadDirectory(); }
   if (t.dataset.tab || t.dataset.go) {
     S.tab = t.dataset.tab || t.dataset.go;
     if (S.tab==="all") return loadDirectory(true);
@@ -893,7 +923,7 @@ document.addEventListener("submit", async (e) => {
   const f = e.target; const id = $("drawer").dataset.id;
   if (f.id==="bulkPreview") { e.preventDefault(); return previewBulk(f.elements.file.files[0]); }
   if (f.id==="homeSearch") {
-    e.preventDefault(); S.f.q=f.elements.query.value.trim(); S.f.stage=""; S.tab="all";
+    e.preventDefault(); S.f={stage:"",q:f.elements.query.value.trim()}; S.tab="all";
     return loadDirectory(true);
   }
   if (f.id==="taskFilters") {
