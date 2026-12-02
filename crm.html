@@ -1464,6 +1464,12 @@ document.addEventListener("submit", async (e) => {
         noteDrafts.delete(id);
         if ($("drawer").dataset.id === id && $("noteForm")) $("noteForm").note.value = "";
       }
+      const visibleLists = [directory.rows, ...Array.from(S.home?.values() || [], page => page.data || [])];
+      for (const leads of visibleLists) {
+        const lead = leads.find(item => item.id === id);
+        if (lead && (!lead.preview?.created_at || Date.parse(saved.created_at) >= Date.parse(lead.preview.created_at))) lead.preview = saved;
+      }
+      if (S.tab === "today" || S.tab === "all") paint();
       toast("Note saved to conversation history");
       if ($("drawer").dataset.id === id) {
         await loadHistory(id, ++drawerRequest, null, saved);
