@@ -1,4 +1,6 @@
 import { createCommunicationService, createMetaProvider } from "../../../crm/communication.mjs";
+import { createAiSensyProvider } from "../../../crm/aisensy-provider.mjs";
+import { runAiSensyQueue } from "../../../crm/aisensy-worker.mjs";
 
 Deno.serve(async (request) => {
   const env = (name: string) => Deno.env.get(name) ?? "";
@@ -11,7 +13,9 @@ Deno.serve(async (request) => {
     return new Response(null, { status: 403 });
   }
   if (request.method !== "POST") return new Response(null, { status: 405 });
-  if (env("CRM_META_ENABLED") !== "true") return new Response(null, { status: 503 });
+  const mode=env("CRM_WHATSAPP_PROVIDER") || "meta";
+  if (!["meta","aisensy"].includes(mode)) return new Response(null,{status:503});
+  if (mode==="meta" ? env("CRM_META_ENABLED")!=="true" : env("CRM_AISENSY_ENABLED")!=="true") return new Response(null,{status:503});
   const key = env("SUPABASE_SERVICE_ROLE_KEY");
   async function rpc(name: string, input: unknown) {
     const response = await fetch(`${env("SUPABASE_URL")}/rest/v1/rpc/${name}`, {
@@ -24,6 +28,15 @@ Deno.serve(async (request) => {
     return response.json();
   }
   try {
+    if(mode==="aisensy"){
+      // AiSensy webhooks are deliberately not enabled until the account contract is verified.
+      const secret=env("CRM_MESSAGE_SCHEDULER_SECRET");
+      if(request.headers.has("x-hub-signature-256") || !secret || request.headers.get("Authorization")!==`Bearer ${secret}`) return new Response(null,{status:401});
+      const campaigns=JSON.parse(env("CRM_AISENSY_CAMPAIGNS") || "{}");
+      if(!campaigns || typeof campaigns!=="object" || Array.isArray(campaigns) || !Object.keys(campaigns).length) return new Response(null,{status:503});
+      const provider=createAiSensyProvider({apiKey:env("CRM_AISENSY_API_KEY"),campaigns});
+      return Response.json(await runAiSensyQueue({rpc,provider,campaigns}));
+    }
     const provider = createMetaProvider({
       version: env("CRM_META_GRAPH_VERSION"), phoneNumberId: env("CRM_META_PHONE_NUMBER_ID"),
       accessToken: env("CRM_META_ACCESS_TOKEN"), appSecret: env("CRM_META_APP_SECRET"),
