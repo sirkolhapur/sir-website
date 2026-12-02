@@ -1,0 +1,40 @@
+name: CRM regression
+on:
+  pull_request:
+    paths:
+      - 'crm/**'
+      - 'js/sir-crm*'
+      - 'crm.html'
+      - '.github/workflows/crm-regression.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: synthetic-test-only
+          POSTGRES_DB: crm_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d crm_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: SQL regression
+        env:
+          PGPASSWORD: synthetic-test-only
+          PGOPTIONS: '-c statement_timeout=120000 -c lock_timeout=3000'
+        run: psql -X -h 127.0.0.1 -U postgres -d crm_test -v ON_ERROR_STOP=1 -f crm/tests/write-protections.sql
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Node regression
+        run: node --test crm/tests/communication.test.mjs crm/tests/final-sprint.test.mjs crm/tests/remaining-gaps.test.mjs
