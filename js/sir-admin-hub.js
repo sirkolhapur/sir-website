@@ -174,8 +174,8 @@
     const now = new Date();
     const [st, adm, admOpen, waiting, live, res30, att, risk, fees] = await Promise.all([
       students(),
-      q(db().from("admissions").select("id").gte("created_at", iso(Date.now() - 7 * DAY))),
-      q(db().from("admissions").select("id,created_at,student_name").eq("status", "new").order("created_at")),
+      q(db().from("admissions").select("id").is("archived_at",null).gte("created_at", iso(Date.now() - 7 * DAY))),
+      q(db().from("admissions").select("id,created_at,student_name").is("archived_at",null).eq("status", "new").order("created_at")),
       q(db().from("assessments").select("id").eq("status", "submitted")),
       q(db().from("assessments").select("id,title,ends_at").eq("status", "approved").lte("starts_at", now.toISOString()).gte("ends_at", now.toISOString())),
       q(db().from("student_test_results").select("percentage").gte("test_date", iso(Date.now() - 30 * DAY).slice(0, 10))),
@@ -348,7 +348,7 @@
   async function renderAdmissions() {
     const sec = document.getElementById("hubAdmissions");
     const [r, cs] = await Promise.all([
-      q(db().from("admissions").select("*").order("created_at", { ascending: false }).limit(500)),
+      q(db().from("admissions").select("*").is("archived_at",null).order("created_at", { ascending: false }).limit(500)),
       q(db().rpc("crm_counsellors")),
     ]);
     const who = new Map((cs.data || []).map((c) => [c.id, c.full_name]));
@@ -373,7 +373,7 @@
   }
   async function setStage(id, status, el) {
     el.disabled = true;
-    const r = await q(db().from("admissions").update({ status }).eq("id", id));
+    const r = await q(db().from("admissions").update({ status }).eq("id", id).is("archived_at",null).select("id").single());
     el.disabled = false;
     if (r.error) { alert("Could not change the stage: " + (r.error.message || r.error)); return; }
     LOADED.delete("hubAdmissions"); RENDER.hubAdmissions(true);
@@ -387,7 +387,7 @@
     const since = Date.now() - 7 * DAY;
     const [st, res, att, adm, papers, books, risk] = await Promise.all([
       students(), results(), attendance(7),
-      q(db().from("admissions").select("status,created_at").gte("created_at", iso(since))),
+      q(db().from("admissions").select("status,created_at").is("archived_at",null).gte("created_at", iso(since))),
       q(db().from("assessments").select("title,status,approved_at").gte("approved_at", iso(since))),
       q(db().from("dsp_bookings").select("status,booking_date").gte("booking_date", iso(since).slice(0, 10))),
       riskList(),
