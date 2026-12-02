@@ -15,6 +15,7 @@ create table public.admissions (
   id uuid primary key default gen_random_uuid(), student_name text, phone text,
   status public.admission_status not null default 'new', assigned_to uuid,
   created_at timestamptz not null default now(), updated_at timestamptz not null default now(),
+  parent_name text, student_class text, school_name text, course_interest text, email text, source text, priority text,
   interest text, last_contacted_at timestamptz, next_follow_up_at timestamptz, lost_reason text
 );
 create table public.admission_activities (
@@ -33,6 +34,8 @@ commit;
 \ir ../confirmation-and-counts.sql
 \ir ../report-summary.sql
 \ir ../followup-tasks.sql
+\ir ../admission-roles-and-audit.sql
+\ir ../bulk-import.sql
 
 begin;
 set local role authenticated;
@@ -88,21 +91,44 @@ begin
   counts := crm_dashboard_counts_v1();
   assert (counts->>'approved_month')::int=1;
   assert (counts->>'unknown_confirmation_date')::int=1;
+  assert (select count(*) from crm_admission_changes where admission_id=lead and kind='stage')=1;
+  assert (select result from crm_import_leads('00000000-0000-4000-8000-000000000004',
+    '[{"row_number":1,"student_name":"Synthetic import","phone":"0000000007","note":"Imported note"}]'))='imported';
+  assert (select result from crm_import_leads('00000000-0000-4000-8000-000000000004',
+    '[{"row_number":1,"student_name":"Synthetic import","phone":"0000000007","note":"Imported note"}]'))='already_imported';
+  assert (select count(*) from admission_activities where note='Imported note')=1;
+  assert (select result from crm_import_leads('00000000-0000-4000-8000-000000000005',
+    '[{"row_number":1,"student_name":"Synthetic import","phone":"0000000007"}]'))='duplicate';
   perform set_config('crm_test.role','counsellor',true);
+  begin
+    update admissions set status='approved' where id=sibling;
+    raise exception 'Counsellor approval succeeded';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform crm_import_leads('00000000-0000-4000-8000-000000000005',
+      '[{"row_number":1,"student_name":"Unauthorized","phone":"0000000007"}]');
+    raise exception 'Counsellor import succeeded';
+  exception when insufficient_privilege then null;
+  end;
   begin
     perform crm_set_archive_v1(sibling,true,'Synthetic unauthorized');
     raise exception 'Counsellor archive succeeded';
   exception when insufficient_privilege then null;
   end;
-  assert (select count(*) from crm_archive_audit)=0;
+
 end
 $$;
+select set_config('crm_test.role','counsellor',true);
+do $$ begin
+  assert (select count(*) from crm_archive_audit)=0, 'Counsellor audit reads must be empty';
+end $$;
 rollback;
 
 begin;
 \timing on
 insert into admissions(student_name,phone)
-  select 'Synthetic count ' || i, '08' || lpad(i::text,8,'0') from generate_series(1,10000) i;
+  select 'Synthetic count ' || i, null from generate_series(1,10000) i;
 set local role authenticated;
 select set_config('crm_test.actor','00000000-0000-4000-8000-000000000001',true);
 select set_config('crm_test.role','admin',true);
@@ -112,7 +138,7 @@ do $$ begin
 end $$;
 reset role;
 insert into admissions(student_name,phone)
-  select 'Synthetic count ' || i, '08' || lpad(i::text,8,'0') from generate_series(10001,50000) i;
+  select 'Synthetic count ' || i, null from generate_series(10001,50000) i;
 set local role authenticated;
 do $$ begin
   assert (crm_report_summary()->>'total')::int=50001;

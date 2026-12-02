@@ -105,6 +105,8 @@ header .btn,#toast{color:white}
 .pill.new{color:#075672}.pill.processing{color:#523787}
 .pill.contacted,.pill.maybe,.pill.warm,.warnbox,.quick button,.col h4 i{color:#855300}
 .outcomes button.on{background:var(--navy);color:white}
+.bulkRows{overflow:auto;margin:8px 0}
+#bulkPreview{display:flex;align-items:end;gap:8px;margin:12px 0}
 .back{margin-bottom:12px}
 #homeSearch{display:flex;align-items:end;gap:8px;margin:12px 0}
 #homeSearch label{flex:1}
@@ -157,7 +159,7 @@ header .btn,#toast{color:white}
   </main>
 </div>
 <div id="drawer" class="hide"></div>
-<div id="toast" class="hide"></div>
+<div id="toast" class="hide" role="status" aria-live="polite"></div>
 
 <script>
 "use strict";
@@ -209,7 +211,7 @@ $("loginForm").addEventListener("submit", async (e) => {
   if (error) return showLogin("Wrong Login ID or password.");
   $("loginPassword").value = ""; enter();
 });
-$("logoutBtn").onclick = async () => { stopReminders(); await sb.auth.signOut(); S.me = null; homePages.clear(); boardPages.clear(); boardData.clear(); S.home=null; report.data=null; closeLead(); noteDrafts.clear(); ++directory.seq; clearTimeout(directoryTimer); directory.rows=[]; directory.total=0; S.leads = []; S.archived = []; S.archiveError = ""; S.tab = "today"; $("view").innerHTML = ""; $("drawer").innerHTML = ""; $("drawer").classList.add("hide"); showLogin(); };
+$("logoutBtn").onclick = async () => { stopReminders(); await sb.auth.signOut(); S.me = null; homePages.clear(); boardPages.clear(); boardData.clear(); S.home=null; archivePage=0; report.data=null; Object.assign(bulk,{entries:[],batch:null,message:"",busy:false}); closeLead(); noteDrafts.clear(); ++directory.seq; clearTimeout(directoryTimer); directory.rows=[]; directory.total=0; S.leads = []; S.archived = []; S.archiveError = ""; S.tab = "today"; $("view").innerHTML = ""; $("drawer").innerHTML = ""; $("drawer").classList.add("hide"); showLogin(); };
 sb.auth.getSession().then(({ data }) => { if (data?.session) enter(); });
 
 // ------------------------------------------------------------- data
@@ -217,6 +219,7 @@ const pageSize = 30;
 const homePages = new Map();
 const boardPages = new Map();
 const boardData = new Map();
+let archivePage = 0;
 let boardRequest = 0;
 let loadRequest = 0;
 const homeSections = [
@@ -275,8 +278,12 @@ async function load() {
   if (!c.error) S.counsellors = c.data || [];
   S.archived = []; S.archiveError = "";
   if (S.me?.role === "admin") {
-    const ar = await sb.from("admissions").select("id,student_name,phone,status,archived_at,archive_reason").not("archived_at","is",null).order("archived_at",{ascending:false}).limit(200);
-    if (ar.error) S.archiveError = ar.error.message; else S.archived = ar.data || [];
+    const ar = await sb.from("admissions").select("id,student_name,phone,status,archived_at,archive_reason",{count:"exact"})
+      .not("archived_at","is",null).order("archived_at",{ascending:false}).order("id",{ascending:false})
+      .range(archivePage*pageSize,(archivePage+1)*pageSize-1);
+    if (S.me !== actor || request !== loadRequest) return;
+    if (ar.error) S.archiveError = ar.error.message;
+    else { S.archived = ar.data || []; S.archiveTotal=ar.count || 0; }
   }
   S.hasInterest = true;
 }
@@ -309,7 +316,7 @@ function paint() {
 }
 function vArchive() {
   if (S.me.role !== "admin") return "";
-  return `<div class="card"><h3>Archived enquiries</h3><small>Latest 200 archived enquiries. Restore preserves the original stage and follow-up.</small>${S.archiveError ? `<p>${esc(S.archiveError)}</p>` : S.archived.length ? S.archived.map(l => `<div class="lead"><div><b>${esc(l.student_name)}</b><small>${esc(l.phone)} · ${esc(STAGE[l.status] || l.status)}</small><small>${esc(fmt(l.archived_at))} · ${esc(l.archive_reason)}</small></div><button class="btn sm" data-restore="${esc(l.id)}">Restore</button></div>`).join("") : '<p>No archived enquiries.</p>'}</div>`;
+  return `<div class="card"><h3>Archived enquiries</h3><small>Restore preserves the original stage and follow-up.</small>${S.archiveError ? `<p>${esc(S.archiveError)}</p>` : S.archived.length ? S.archived.map(l => `<div class="lead"><div><b>${esc(l.student_name)}</b><small>${esc(l.phone)} · ${esc(STAGE[l.status] || l.status)}</small><small>${esc(fmt(l.archived_at))} · ${esc(l.archive_reason)}</small></div><button class="btn sm" data-restore="${esc(l.id)}">Restore</button></div>`).join("") : '<p>No archived enquiries on this page.</p>'}${S.archiveError?"":pageControls("archive",archivePage,S.archiveTotal || 0,"archive")}</div>`;
 }
 function row(l) {
   const fu = l.next_follow_up_at ? `<span class="${overdue(l) ? "over" : isToday(l.next_follow_up_at) ? "due" : ""}">${overdue(l) ? "Overdue · " : ""}${fmt(l.next_follow_up_at)}</span>` : "no follow-up set";
@@ -422,7 +429,13 @@ function vBoard() {
     return `<div class="col"><h4>${label}</h4>${content}${result && !result.error ? pageControls(stage,page,result.count,"board") : ""}</div>`;
   }).join("")}</div>`;
 }
+const bulk = {entries:[],batch:null,message:"",busy:false};
 function vAdd() {
+  const upload = !isLead() ? "" : `<section class="card"><h3>Bulk upload</h3>
+    <a class="btn" href="crm/SIR_Lead_Import_Template.xlsx" download>Download sample template</a>
+    <details><summary>View sample format</summary><p>Student Name and Mobile Number are required. Follow-up times use YYYY-MM-DD HH:MM (IST). The template lists every supported column.</p></details>
+    <form id="bulkPreview"><label>Upload Excel or CSV<input name="file" type="file" accept=".xlsx,.csv" required></label><button class="btn" type="submit" ${bulk.busy?"disabled":""}>Validate &amp; Preview</button></form>
+    <div id="bulkResults">${bulkResults()}</div></section>`;
   return `<form class="card" id="addForm"><h3>Single enquiry</h3><div class="grid2">
     <label>Mobile number <input name="phone" required inputmode="tel" autocomplete="off" pattern="\\+?[0-9 ]{10,15}" title="Indian mobile number"></label>
     <label>Student name <input name="student_name" required maxlength="120"></label>
@@ -436,7 +449,87 @@ function vAdd() {
     <label>Next follow-up<input name="next_follow_up_at" type="datetime-local"></label>
     ${isLead() ? `<label>Assign to<select name="assigned_to"><option value="">Auto (least busy counsellor)</option>${S.counsellors.map((c) => `<option value="${esc(c.id)}">${esc(c.full_name)} (${c.open_leads} open)</option>`).join("")}</select></label>` : ""}
     <label style="grid-column:1/-1">Notes<textarea name="message" maxlength="2000" placeholder="What they asked, budget, timing, competitor…"></textarea></label></div>
-    <div style="margin-top:12px;display:flex;gap:10px;align-items:center"><button class="btn gold" type="submit">Save &amp; Open Student Profile</button><span class="err" id="addErr"></span></div></form>`;
+    <div style="margin-top:12px;display:flex;gap:10px;align-items:center"><button class="btn gold" type="submit">Save &amp; Open Student Profile</button><span class="err" id="addErr" role="status"></span></div></form>` + upload;
+}
+function bulkResults() {
+  const counts = Object.create(null);
+  bulk.entries.forEach(({status}) => { counts[status]=(counts[status] || 0)+1; });
+  const statuses = {valid:"Valid",review:"Possible duplicate",duplicate:"Duplicate",invalid:"Invalid",imported:"Imported",already_imported:"Already imported"};
+  return `<p role="status">${esc(bulk.message)} ${Object.entries(counts).map(([key,count])=>`${count} ${statuses[key] || key}`).join(" · ")}</p>` +
+    (bulk.entries.length ? `<div class="bulkRows"><table><tr><th>Row</th><th>Student</th><th>Status</th><th>Details</th></tr>
+      ${(bulk.reviewOnly?bulk.entries.filter(entry=>entry.status==="review"):bulk.entries).slice(0,50).map(({row,status,detail})=>`<tr><td>${row.row_number}</td><td>${esc(row.student_name || "")}</td><td>${statuses[status] || status}</td><td>${esc(detail || "")} ${status==="review"?`<button class="btn sm" data-bulk="sibling" data-row="${row.row_number}" ${bulk.busy?"disabled":""}>Confirm different student</button>`:""}</td></tr>`).join("")}
+    </table></div>${bulk.entries.length>50?"<p>Showing the first 50 rows.</p>":""}
+    ${counts.review?'<button class="btn" data-bulk="review">Review possible duplicates</button>':""}
+    <button class="btn gold" data-bulk="import" ${bulk.busy || !counts.valid?"disabled":""}>Import valid rows</button>
+    <button class="btn" data-bulk="errors" ${!counts.duplicate && !counts.invalid?"disabled":""}>Download error report</button>`:"");
+}
+function updateBulk() {
+  if ($("bulkResults")) $("bulkResults").innerHTML=bulkResults();
+  const preview=$("bulkPreview")?.querySelector("button[type=submit]");
+  if (preview) preview.disabled=bulk.busy;
+}
+async function previewBulk(file) {
+  if (bulk.busy || !isLead()) return;
+  if (!file || file.size>5*1024*1024) return toast("Choose an Excel or CSV file up to 5 MB.");
+  const actor=S.me;
+  Object.assign(bulk,{entries:[],busy:true,message:"Validating file…",batch:null});
+  updateBulk();
+  try {
+    const parser=await import("./js/sir-crm-import.mjs");
+    const lower=file.name.toLowerCase();
+    if (!lower.endsWith(".xlsx") && !lower.endsWith(".csv")) throw new Error("Upload an .xlsx or .csv file.");
+    const data=lower.endsWith(".xlsx")?await parser.parseXlsx(file):parser.parseCsv(await file.text());
+    if (actor!==S.me) return;
+    const entries=parser.validateRows(data);
+    const phones=[...new Set(entries.filter(entry=>entry.status==="valid").map(entry=>entry.row.phone))];
+    const existing=new Set();
+    for(let offset=0;offset<phones.length;offset+=500) {
+      const result=await sb.rpc("crm_import_existing_phones",{p_phones:phones.slice(offset,offset+500)});
+      if(actor!==S.me) return;
+      if(result.error) throw result.error;
+      result.data.forEach(phone=>existing.add(phone));
+    }
+    for(const entry of entries) {
+      if(entry.status==="valid" && existing.has(entry.row.phone)) {
+        entry.status="review"; entry.detail="This mobile is already linked to an enquiry.";
+      }
+    }
+    bulk.entries=entries;
+    bulk.reviewOnly=false;
+    bulk.batch=crypto.randomUUID();
+    bulk.message="Preview ready.";
+  } catch(error) { if (actor===S.me) bulk.message=error.message; }
+  finally { if (actor===S.me) { bulk.busy=false; updateBulk(); } }
+}
+async function importBulk() {
+  if (bulk.busy || !isLead()) return;
+  const actor=S.me, batch=bulk.batch;
+  const valid=bulk.entries.filter(entry=>entry.status==="valid");
+  bulk.busy=true; bulk.message="Importing…"; updateBulk();
+  try {
+    for (let offset=0;offset<valid.length;offset+=50) {
+      const chunk=valid.slice(offset,offset+50);
+      const {data,error}=await sb.rpc("crm_import_leads",{p_batch_id:batch,p_rows:chunk.map(entry=>entry.row)});
+      if (actor!==S.me) return;
+      if (error) throw error;
+      if (data.length!==chunk.length) throw new Error("Some row results could not be confirmed.");
+      for(const result of data) {
+        const entry=chunk.find(item=>item.row.row_number===result.row_number);
+        if (entry) Object.assign(entry,{status:result.result,detail:result.detail});
+      }
+      updateBulk();
+    }
+    bulk.message="Import finished. Review any rejected rows.";
+  } catch { if (actor===S.me) bulk.message="Import paused. Retry the remaining rows in this session."; }
+  finally { if (actor===S.me) { bulk.busy=false; updateBulk(); } }
+}
+function downloadBulkErrors() {
+  const csv=bulk.entries.filter(entry=>["invalid","duplicate"].includes(entry.status))
+    .map(({row,status,detail})=>[row.row_number,status,detail].map(value=>'"'+String(value || "").replaceAll('"','""')+'"').join(","));
+  const url=URL.createObjectURL(new Blob(["Row,Status,Details\r\n"+csv.join("\r\n")],{type:"text/csv"}));
+  const link=document.createElement("a");
+  link.href=url; link.download="SIR_Lead_Import_Errors.csv"; link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 const report = {request:0,start:"",end:"",data:null,error:"",loading:false};
 async function loadReport() {
@@ -562,12 +655,12 @@ async function openLead(id) {
     <div class="profileActions">${l.phone ? `<a class="btn gold" href="tel:${esc(l.phone)}">Call</a><a class="btn green" href="https://wa.me/${esc(p)}" target="_blank" rel="noopener" data-wa="opened chat">WhatsApp</a>` : ""}<button class="btn" data-profile-section="callForm">Follow-up</button><button class="btn" data-profile-section="editForm">Details</button>${!l.assigned_to && S.me.role === "counsellor" ? `<button class="btn" data-pick="${esc(l.id)}">Take this enquiry</button>` : ""}</div>
     <div class="card"><h3>Conversation history</h3><div class="timeline" id="historyList"></div><p id="historyStatus" role="status"></p><button type="button" class="btn sm hide" id="historyMore">Load older activity</button></div>
     <form class="card" id="noteForm"><label>Internal note<textarea name="note" required maxlength="2000" placeholder="What did the student or parent say?">${esc(noteDrafts.get(id)?.text || "")}</textarea></label><button class="btn gold" type="submit">Save note</button></form>
-    <form class="card" id="callForm"><h3>After the call — save what happened</h3><div class="ask">How did the call go?</div><div class="outcomes">${OUTCOMES.filter(([v]) => !(S.hasInterest && v === "not_interested")).map(([v, t]) => `<button type="button" data-outcome="${v}">${t}</button>`).join("")}</div>
+    <form class="card" id="callForm"><h3>After the call — save what happened</h3><div class="ask">How did the call go?</div><div class="outcomes">${OUTCOMES.map(([v, t]) => `<button type="button" data-outcome="${v}">${t}</button>`).join("")}</div>
       ${S.hasInterest ? `<div class="ask">Is the student interested?</div><div class="outcomes">${INTEREST.map(([v, t]) => `<button type="button" data-interest="${v}">${t}</button>`).join("")}</div>` : ""}
       <label>Note — what was discussed<textarea name="note" maxlength="2000" placeholder="What they said, doubts, fees, timing…"></textarea></label>
       <label style="margin-top:8px">Next contact date and time<input name="next" type="datetime-local" value="${l.next_follow_up_at && new Date(l.next_follow_up_at) > new Date() ? toLocal(l.next_follow_up_at) : ""}"></label>
-      <div class="quick"><button type="button" data-in="2h">+2 hours</button><button type="button" data-in="tom">Tomorrow 10 am</button><button type="button" data-in="3d">In 3 days</button><button type="button" data-in="7d">In a week</button><button type="button" data-in="none">No follow-up</button></div>
-      <button class="btn gold" type="submit" style="margin-top:8px">Save</button></form>
+      <div class="quick"><button type="button" data-in="2h">Today (+2 hours)</button><button type="button" data-in="tom">Tomorrow 10 am</button><button type="button" data-in="3d">In 3 days</button><button type="button" data-in="7d">In a week</button><button type="button" data-in="none">No follow-up</button></div>
+      <button class="btn gold" type="submit" style="margin-top:8px">Save conversation</button></form>
     <div class="card"><h3>WhatsApp</h3>${p ? `<div class="wa">${T.map(([t, m]) => `<a target="_blank" rel="noopener" href="https://wa.me/${esc(p)}?text=${hi(m)}" data-wa="${esc(t)}">${esc(t)} ↗</a>`).join("")}</div>` : '<div class="empty">No phone number.</div>'}</div>
     ${journeyMarkup(l)}
     <form class="card" id="editForm"><h3>Stage & details</h3><div class="grid2">
@@ -662,7 +755,7 @@ async function tick() {
     await load(); if (!S.me) return;
 
     // Never redraw under someone who is typing.
-    if (S.tab !== "add" && !document.activeElement?.matches("input,textarea,select")) paint();
+    if (S.tab !== "add" && !document.activeElement?.matches("input,textarea,select,button")) paint();
   }
   checkReminders();
 }
@@ -684,8 +777,18 @@ $("remindBtn").onclick = async () => {
 // ------------------------------------------------------------ events
 document.addEventListener("click", async (e) => {
   if (e.target.closest("[data-stop]")) { const a = e.target.closest("[data-stop]"); if (a.textContent === "WA") logActivity(a.closest("[data-open]").dataset.open, "whatsapp", "opened chat", null, false); return; }
-  const t = e.target.closest("[data-tab],[data-go],[data-open],[data-close],[data-outcome],[data-in],[data-pick],[data-wa],[data-interest],[data-archive],[data-restore],[data-profile-section],[data-board-page],[data-board-retry],[data-home-page],[data-task-page],[data-directory]");
+  const t = e.target.closest("[data-tab],[data-go],[data-open],[data-close],[data-outcome],[data-in],[data-pick],[data-wa],[data-interest],[data-archive],[data-restore],[data-profile-section],[data-board-page],[data-board-retry],[data-home-page],[data-task-page],[data-archive-page],[data-bulk],[data-directory]");
   if (!t) { if (e.target.id === "drawer") closeLead(); return; }
+  if (t.dataset.bulk && !t.disabled && isLead()) {
+    if (t.dataset.bulk==="import") return importBulk();
+    if (t.dataset.bulk==="errors") return downloadBulkErrors();
+    if (t.dataset.bulk==="review") bulk.reviewOnly=!bulk.reviewOnly;
+    if (t.dataset.bulk==="sibling" && !bulk.busy) {
+      const entry=bulk.entries.find(item=>item.row.row_number===Number(t.dataset.row));
+      if (entry?.status==="review") { entry.status="valid"; entry.detail="Reviewed as a different student."; }
+    }
+    return updateBulk();
+  }
   if (t.dataset.directory) { if(t.disabled)return; if(t.dataset.directory==="next")directory.page++; if(t.dataset.directory==="prev")directory.page=Math.max(0,directory.page-1); return loadDirectory(); }
   if (t.dataset.tab || t.dataset.go) {
     S.tab = t.dataset.tab || t.dataset.go;
@@ -726,6 +829,9 @@ document.addEventListener("click", async (e) => {
   if (t.dataset.boardPage && !t.disabled) {
     t.disabled=true; boardPages.set(t.dataset.boardPage,Number(t.dataset.page)); return loadBoard();
   }
+  if (t.dataset.archivePage && !t.disabled) {
+    t.disabled=true; archivePage=Number(t.dataset.page); await load(); if(S.tab==="archive") paint(); return;
+  }
   if (t.dataset.taskPage && !t.disabled) { taskState.page=Number(t.dataset.page); return loadTasks(); }
   if (t.dataset.boardRetry) return loadBoard();
   if (t.dataset.pick) {
@@ -754,6 +860,7 @@ async function logActivity(id, kind, outcome, note, reopen) {
 }
 document.addEventListener("submit", async (e) => {
   const f = e.target; const id = $("drawer").dataset.id;
+  if (f.id==="bulkPreview") { e.preventDefault(); return previewBulk(f.elements.file.files[0]); }
   if (f.id==="homeSearch") {
     e.preventDefault(); S.f.q=f.elements.query.value.trim(); S.f.stage=""; S.tab="all";
     return loadDirectory(true);

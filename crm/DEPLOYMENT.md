@@ -18,3 +18,5 @@ Take a schema snapshot and confirm backups before applying. Verify the staging o
 Run the synthetic database regression suite on a separate empty disposable database using `psql -X -v ON_ERROR_STOP=1 -f crm/tests/write-protections.sql`. The fixture deliberately grants broad table write permissions to exercise the trigger restrictions. Run end-to-end tests separately under the real staging policies.
 
 For application rollback, revert the CRM frontend first and retain the additive schema and audit history. If a database rollback is required, restore affected function and trigger definitions from the recorded schema snapshot in reverse order. Remove the new task sync, admission audit, role guard, confirmation, duplicate and archived-activity triggers as applicable within one maintenance transaction. Restore the previous archive guard and archive RPC together. Retain the audit and task tables and confirmation values for reconciliation with any writes recorded since deployment. Do not reapply the legacy dashboard script while the new frontend is in use.
+
+11. Apply crm/bulk-import.sql after the admission role and audit migration. Keep import history during rollback.
