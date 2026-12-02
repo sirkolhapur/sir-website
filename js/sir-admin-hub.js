@@ -174,8 +174,8 @@
     const now = new Date();
     const [st, adm, admOpen, waiting, live, res30, att, risk, fees] = await Promise.all([
       students(),
-      q(db().from("admissions").select("id").gte("created_at", iso(Date.now() - 7 * DAY))),
-      q(db().from("admissions").select("id,created_at,student_name").eq("status", "new").order("created_at")),
+      q(db().from("admissions").select("id").is("archived_at",null).gte("created_at", iso(Date.now() - 7 * DAY))),
+      q(db().from("admissions").select("id,created_at,student_name").is("archived_at",null).eq("status", "new").order("created_at")),
       q(db().from("assessments").select("id").eq("status", "submitted")),
       q(db().from("assessments").select("id,title,ends_at").eq("status", "approved").lte("starts_at", now.toISOString()).gte("ends_at", now.toISOString())),
       q(db().from("student_test_results").select("percentage").gte("test_date", iso(Date.now() - 30 * DAY).slice(0, 10))),
@@ -345,38 +345,74 @@
   // ADMISSIONS PIPELINE
   // -------------------------------------------------------------------
   const STAGES = [["new", "New enquiry"], ["contacted", "Contacted"], ["processing", "Demo / counselling"], ["approved", "Admitted"], ["rejected", "Not interested"], ["closed", "Closed"]];
+  const admissionPages = new Map();
+  const admissionPageSize = 30;
+  let admissionRender = 0;
   async function renderAdmissions() {
     const sec = document.getElementById("hubAdmissions");
-    const [r, cs] = await Promise.all([
-      q(db().from("admissions").select("*").order("created_at", { ascending: false }).limit(500)),
+    const render = ++admissionRender;
+    const active = () => db().from("admissions").select("id", { count: "exact", head: true }).is("archived_at", null);
+    const [stages, cs, total, recent, waiting, admitted] = await Promise.all([
+      Promise.all(STAGES.map(([stage]) => {
+        const offset = (admissionPages.get(stage) || 0) * admissionPageSize;
+        return q(db().from("admissions").select("id,student_name,course_interest,school_name,assigned_to,next_follow_up_at,message,created_at,phone,parent_name,status", { count: "exact" })
+          .is("archived_at", null).eq("status", stage).order("created_at", { ascending: false })
+          .order("id", { ascending: false }).range(offset, offset + admissionPageSize - 1));
+      })),
       q(db().rpc("crm_counsellors")),
+      q(active()),
+      q(active().gte("created_at", iso(Date.now() - 7 * DAY))),
+      q(active().eq("status", "new").lt("created_at", iso(Date.now() - 2 * DAY))),
+      q(active().eq("status", "approved")),
     ]);
+    if (render !== admissionRender) return;
+    const failed = [...stages, cs, total, recent, waiting, admitted].find((result) => result.error);
+    if (failed) {
+      sec.innerHTML = '<p role="alert">Could not load the Admissions Pipeline.</p><button class="primary-btn" data-hub-refresh="hubAdmissions">Retry</button>';
+      return;
+    }
     const who = new Map((cs.data || []).map((c) => [c.id, c.full_name]));
-    if (r.error) throw r.error;
-    const list = r.data || [];
-    const conv = list.length ? Math.round((100 * list.filter((a) => a.status === "approved").length) / list.length) : 0;
+    const conv = total.count ? Math.round(100 * admitted.count / total.count) : 0;
     sec.innerHTML = head("ADMISSIONS", "Admissions Pipeline", "Every enquiry, from first call to admission. Admission Counsellors work in the <b>Admission CRM</b> (calls, follow-ups, WhatsApp, timeline); you see everything here.",
       `<div class="hub-actions" style="margin:0"><a class="hub-btn2" href="crm.html" target="_blank" rel="noopener">Open Admission CRM ↗</a><button class="primary-btn" data-hub-refresh="hubAdmissions">Refresh</button></div>`) +
       ((cs.data || []).some((c) => c.designation === "Admission Counsellor") ? "" : `<div class="hub-next"><span class="hub-pill watch">set up</span> No Admission Counsellor yet. In <b>Staff Directory</b>, give a staff member the designation <b>Admission Counsellor</b> — new enquiries are then assigned to them automatically and they log in at <b>sir.net.in/crm.html</b>.</div>`) +
-      `<div class="hub-kpis small">${kpi("Enquiries", list.length, "all time")}${kpi("This week", list.filter((a) => Date.now() - new Date(a.created_at) < 7 * DAY).length, "new")}${kpi("Waiting > 2 days", list.filter((a) => a.status === "new" && Date.now() - new Date(a.created_at) > 2 * DAY).length, "call them first", "warn")}${kpi("Conversion", conv + "%", "enquiry → admitted")}</div>` +
-      `<div class="hub-board">${STAGES.map(([st, label]) => {
-        const items = list.filter((a) => a.status === st);
-        return `<div class="hub-col"><div class="hub-colhead">${esc(label)} <i>${items.length}</i></div>${items.map((a) => {
+      `<div class="hub-kpis small">${kpi("Enquiries", total.count, "all time")}${kpi("This week", recent.count, "new")}${kpi("Waiting > 2 days", waiting.count, "call them first", "warn")}${kpi("Conversion", conv + "%", "enquiry → admitted")}</div>` +
+      `<div class="hub-board">${STAGES.map(([st, label], index) => {
+        const page = admissionPages.get(st) || 0;
+        const { data: items, count } = stages[index];
+        return `<div class="hub-col"><div class="hub-colhead">${esc(label)} <i>${count}</i></div>${items.map((a) => {
           const wa = String(a.phone || "").replace(/\D/g, "");
           const wa91 = wa.length === 10 ? "91" + wa : wa;
           return `<div class="hub-lead"><b>${esc(a.student_name)}</b><small>${esc([a.course_interest, a.school_name].filter(Boolean).join(" · ") || "—")}</small><small>👤 ${esc(who.get(a.assigned_to) || "Unassigned")}${a.next_follow_up_at ? " · follow-up " + esc(fmtDate(a.next_follow_up_at)) : ""}</small>
             ${a.message ? `<p>${esc(a.message).slice(0, 160)}</p>` : ""}
             <div class="hub-leadmeta"><span>${ago(a.created_at)}</span>${a.phone ? `<a class="hub-link" href="tel:${esc(a.phone)}">Call</a><a class="hub-link" target="_blank" rel="noopener" href="https://wa.me/${esc(wa91)}?text=${encodeURIComponent(`Hello${a.parent_name ? " " + a.parent_name : ""}, this is SIR Kolhapur regarding the admission enquiry for ${a.student_name}.`)}">WhatsApp</a>` : ""}</div>
-            <select class="hub-stage" data-hub-stage="${esc(a.id)}">${STAGES.map(([v, l]) => `<option value="${v}"${v === a.status ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></div>`;
-        }).join("") || '<div class="hub-colempty">—</div>'}</div>`;
+            <select class="hub-stage" data-hub-stage="${esc(a.id)}" data-current-stage="${esc(a.status)}">${STAGES.map(([v, l]) => `<option value="${v}"${v === a.status ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></div>`;
+        }).join("") || '<div class="hub-colempty">No enquiries on this page</div>'}
+        <div class="hub-actions"><button class="hub-btn2" data-admission-stage="${st}" data-admission-page="${page - 1}" ${page ? "" : "disabled"}>Previous</button>
+        <button class="hub-btn2" data-admission-stage="${st}" data-admission-page="${page + 1}" ${(page + 1) * admissionPageSize < count ? "" : "disabled"}>Next</button></div></div>`;
       }).join("")}</div>`;
   }
   async function setStage(id, status, el) {
+    const previous = el.dataset.currentStage;
+    if (status === previous || el.disabled) return;
+    const patch = { status };
+    if (status === "rejected") {
+      const reason = prompt("Enter the reason this enquiry was lost.")?.trim();
+      if (!reason || reason.length > 500) { el.value = previous; return; }
+      patch.lost_reason = reason;
+    }
+    if (!["new", "contacted", "processing"].includes(status)) patch.next_follow_up_at = null;
     el.disabled = true;
-    const r = await q(db().from("admissions").update({ status }).eq("id", id));
+    const r = await q(db().from("admissions").update(patch).eq("id", id).eq("status",previous)
+      .is("archived_at",null).select("id").single());
     el.disabled = false;
-    if (r.error) { alert("Could not change the stage: " + (r.error.message || r.error)); return; }
-    LOADED.delete("hubAdmissions"); RENDER.hubAdmissions(true);
+    if (r.error) {
+      el.value = previous;
+      alert("Could not change the stage: " + (r.error.message || r.error));
+      return;
+    }
+    LOADED.delete("hubAdmissions");
+    RENDER.hubAdmissions(true);
   }
 
   // -------------------------------------------------------------------
@@ -387,7 +423,7 @@
     const since = Date.now() - 7 * DAY;
     const [st, res, att, adm, papers, books, risk] = await Promise.all([
       students(), results(), attendance(7),
-      q(db().from("admissions").select("status,created_at").gte("created_at", iso(since))),
+      q(db().from("admissions").select("status,created_at").is("archived_at",null).gte("created_at", iso(since))),
       q(db().from("assessments").select("title,status,approved_at").gte("approved_at", iso(since))),
       q(db().from("dsp_bookings").select("status,booking_date").gte("booking_date", iso(since).slice(0, 10))),
       riskList(),
@@ -550,6 +586,12 @@
   document.addEventListener("click", (e) => {
     const go = e.target.closest("[data-hub-go]");
     if (go) { const id = go.dataset.hubGo; const b = document.querySelector(`.nav-btn[data-section="${id}"]`); b ? b.click() : showSection(id); return; }
+    const page = e.target.closest("[data-admission-page]");
+    if (page && !page.disabled) {
+      page.disabled = true;
+      admissionPages.set(page.dataset.admissionStage, Number(page.dataset.admissionPage));
+      return RENDER.hubAdmissions(true);
+    }
     const rf = e.target.closest("[data-hub-refresh]");
     if (rf) { Object.keys(C).forEach((k) => delete C[k]); LOADED.delete(rf.dataset.hubRefresh); RENDER[rf.dataset.hubRefresh]?.(true); return; }
     const cp = e.target.closest("[data-hub-copy]");
