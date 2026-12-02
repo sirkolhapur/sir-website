@@ -239,7 +239,7 @@ function homeQuery(key) {
   return query.order("next_follow_up_at").order("id");
 }
 async function loadHome() {
-  return Promise.all(homeSections.map(async ([key]) => {
+  return Promise.all(homeSections.filter(([key])=>key!=="unassigned" || isLead()).map(async ([key]) => {
     const page = homePages.get(key) || 0;
     return [key, await homeQuery(key).range(page*pageSize,(page+1)*pageSize-1)];
   }));
@@ -328,7 +328,7 @@ function row(l) {
 }
 function vToday() {
   return `<div class="card"><h2>Hello, ${esc(S.me.full_name)}</h2><form id="homeSearch"><label>Find a student<input name="query" placeholder="Student, parent, mobile or school"></label><button type="submit" class="btn">Search leads</button></form>
-    <div class="quick"><button data-tab="add">New lead</button><button data-tab="board">Pipeline board</button><button data-tab="script">Call script</button>${S.me.role==="admin"?'<button data-tab="archive">Archived</button>':""}</div></div>` + renderHomeSections(homeSections);
+    <div class="quick"><button data-tab="add">New lead</button><button data-tab="board">Pipeline board</button><button data-tab="script">Call script</button>${S.me.role==="counsellor"?'<button data-claim-next="1">Claim next enquiry</button>':""}${S.me.role==="admin"?'<button data-tab="archive">Archived</button>':""}</div></div>` + renderHomeSections(homeSections);
 }
 const taskBuckets = [["overdue","Overdue"],["today","Due Today"],["upcoming","Upcoming"],["completed","Completed Today"]];
 const taskState = {bucket:"overdue",page:0,request:0,assignee:"",date:"",result:null};
@@ -652,7 +652,7 @@ async function openLead(id) {
   d.innerHTML = `<div class="panel"><div class="dhead"><div><h2>${esc(l.student_name)}</h2><small>${esc([l.parent_name && "Parent: " + l.parent_name, l.student_class, l.school_name].filter(Boolean).join(" · "))}</small></div><button class="btn sm x" data-close="1">← Back</button></div>
     <div class="facts"><span class="pill ${esc(l.status)}">${esc(STAGE[l.status])}</span><span>📞 ${esc(l.phone || "—")}</span>${l.email ? `<span>✉ ${esc(l.email)}</span>` : ""}<span>Source: ${esc(SOURCE[l.source] || l.source)}</span><span>Received ${fmt(l.created_at)}</span>${l.course_interest ? `<span>Course: ${esc(l.course_interest)}</span>` : ""}<span>Next follow-up: ${fmt(l.next_follow_up_at)}</span>${isLead() ? `<span>Counsellor: ${esc(nameOf(l.assigned_to))}</span>` : ""}</div>
     ${l.message ? `<div class="card" style="padding:12px"><small style="color:var(--muted)">Enquiry message</small><p>${esc(l.message)}</p></div>` : ""}
-    <div class="profileActions">${l.phone ? `<a class="btn gold" href="tel:${esc(l.phone)}">Call</a><a class="btn green" href="https://wa.me/${esc(p)}" target="_blank" rel="noopener" data-wa="opened chat">WhatsApp</a>` : ""}<button class="btn" data-profile-section="callForm">Follow-up</button><button class="btn" data-profile-section="editForm">Details</button>${!l.assigned_to && S.me.role === "counsellor" ? `<button class="btn" data-pick="${esc(l.id)}">Take this enquiry</button>` : ""}</div>
+    <div class="profileActions">${l.phone ? `<a class="btn gold" href="tel:${esc(l.phone)}">Call</a><a class="btn green" href="https://wa.me/${esc(p)}" target="_blank" rel="noopener" data-wa="opened chat">WhatsApp</a>` : ""}<button class="btn" data-profile-section="callForm">Follow-up</button><button class="btn" data-profile-section="editForm">Details</button></div>
     <div class="card"><h3>Conversation history</h3><div class="timeline" id="historyList"></div><p id="historyStatus" role="status"></p><button type="button" class="btn sm hide" id="historyMore">Load older activity</button></div>
     <form class="card" id="noteForm"><label>Internal note<textarea name="note" required maxlength="2000" placeholder="What did the student or parent say?">${esc(noteDrafts.get(id)?.text || "")}</textarea></label><button class="btn gold" type="submit">Save note</button></form>
     <form class="card" id="callForm"><h3>After the call — save what happened</h3><div class="ask">How did the call go?</div><div class="outcomes">${OUTCOMES.map(([v, t]) => `<button type="button" data-outcome="${v}">${t}</button>`).join("")}</div>
@@ -777,7 +777,7 @@ $("remindBtn").onclick = async () => {
 // ------------------------------------------------------------ events
 document.addEventListener("click", async (e) => {
   if (e.target.closest("[data-stop]")) { const a = e.target.closest("[data-stop]"); if (a.textContent === "WA") logActivity(a.closest("[data-open]").dataset.open, "whatsapp", "opened chat", null, false); return; }
-  const t = e.target.closest("[data-tab],[data-go],[data-open],[data-close],[data-outcome],[data-in],[data-pick],[data-wa],[data-interest],[data-archive],[data-restore],[data-profile-section],[data-board-page],[data-board-retry],[data-home-page],[data-task-page],[data-archive-page],[data-bulk],[data-directory]");
+  const t = e.target.closest("[data-tab],[data-go],[data-open],[data-close],[data-outcome],[data-in],[data-claim-next],[data-wa],[data-interest],[data-archive],[data-restore],[data-profile-section],[data-board-page],[data-board-retry],[data-home-page],[data-task-page],[data-archive-page],[data-bulk],[data-directory]");
   if (!t) { if (e.target.id === "drawer") closeLead(); return; }
   if (t.dataset.bulk && !t.disabled && isLead()) {
     if (t.dataset.bulk==="import") return importBulk();
@@ -834,22 +834,24 @@ document.addEventListener("click", async (e) => {
   }
   if (t.dataset.taskPage && !t.disabled) { taskState.page=Number(t.dataset.page); return loadTasks(); }
   if (t.dataset.boardRetry) return loadBoard();
-  if (t.dataset.pick) {
-    if (t.disabled || !S.me?.staff_id) return;
-    const id = t.dataset.pick, staffId = S.me.staff_id;
-    t.disabled = true;
+  if (t.dataset.claimNext) {
+    if (t.disabled || S.me?.role!=="counsellor") return;
+    const actor=S.me;
+    actor.claimRequest ||= crypto.randomUUID();
+    t.disabled=true;
     try {
-      const r = await sb.from("admissions").update({assigned_to:staffId}).eq("id",id).is("assigned_to",null).is("archived_at",null).in("status",["new","contacted","processing"]).select("id");
-      if (r.error) return toast("Claim failed: " + r.error.message);
-      if (!r.data?.length) {
-        toast("Enquiry already assigned or no longer available.");
-        if ($("drawer").dataset.id === id) $("drawer").classList.add("hide");
-        return await refreshAfter();
-      }
-      toast("Enquiry is yours now");
-      return await refreshAfter(id);
-    } catch (_) { toast("Assignment not confirmed. Refresh before retrying."); }
-    finally { t.disabled = false; }
+      const {data,error}=await sb.rpc("crm_claim_next_enquiry",{p_request_id:actor.claimRequest});
+      if (actor!==S.me) return;
+      if (error) return toast(error.message);
+      delete actor.claimRequest;
+      if (!data) return toast("No unassigned enquiries are available.");
+      toast("Enquiry assigned to you.");
+      await openLead(data);
+      await load();
+      if (actor===S.me && S.tab==="today") paint();
+    } catch { toast("Could not confirm the claim. Check your assigned leads."); }
+    finally { t.disabled=false; }
+    return;
   }
   if (t.dataset.wa) { logActivity($("drawer").dataset.id, "whatsapp", t.dataset.wa, null, true); }
 });

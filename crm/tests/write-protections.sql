@@ -24,6 +24,10 @@ create table public.admission_activities (
 );
 grant usage on schema auth to authenticated;
 grant select,insert,update,delete on admissions,admission_activities to authenticated;
+alter table admissions enable row level security;
+alter table admission_activities enable row level security;
+create policy fixture_admissions on admissions to authenticated using (true) with check (true);
+create policy fixture_activities on admission_activities to authenticated using (true) with check (true);
 insert into admissions(id,student_name,phone,status)
 values ('00000000-0000-4000-8000-000000000009','Synthetic historical','0000000009','approved');
 commit;
@@ -36,6 +40,7 @@ commit;
 \ir ../followup-tasks.sql
 \ir ../admission-roles-and-audit.sql
 \ir ../bulk-import.sql
+\ir ../restricted-claim.sql
 
 begin;
 set local role authenticated;
@@ -99,7 +104,14 @@ begin
   assert (select count(*) from admission_activities where note='Imported note')=1;
   assert (select result from crm_import_leads('00000000-0000-4000-8000-000000000005',
     '[{"row_number":1,"student_name":"Synthetic import","phone":"0000000007"}]'))='duplicate';
+  update admissions set assigned_to='00000000-0000-4000-8000-000000000003'
+    where student_name='Synthetic import';
   perform set_config('crm_test.role','counsellor',true);
+  assert (select count(*) from admissions)=0, 'Unclaimed and other counsellors leads must be hidden';
+  assert (select count(*) from admission_activities)=0, 'Other counsellors activities must be hidden';
+  assert crm_claim_next_enquiry('00000000-0000-4000-8000-000000000006')=sibling;
+  assert crm_claim_next_enquiry('00000000-0000-4000-8000-000000000006')=sibling;
+  assert (select count(*) from admissions)=1, 'Claimed enquiry must be visible';
   begin
     update admissions set status='approved' where id=sibling;
     raise exception 'Counsellor approval succeeded';
