@@ -17,10 +17,18 @@ export function createAiSensyProvider({apiKey,campaigns,transport=fetch}) {
         error.retryable=false;
         throw error;
       }
+      const media=campaign.media;
+      if(media && (typeof media.url!=="string" || !media.url.startsWith("https://sir.net.in/") || typeof media.filename!=="string" || !/^[a-zA-Z0-9_.-]+$/.test(media.filename))){
+        const error=new Error("Invalid scholarship poster configuration.");
+        error.retryable=false;throw error;
+      }
+      if(job.template_name==="sir_sage_scholarship_invite" && !media){
+        const error=new Error("Scholarship poster required.");error.retryable=false;throw error;
+      }
       const response=await transport("https://backend.aisensy.com/campaign/t1/api/v2",{
         method:"POST",headers:{"Content-Type":"application/json"},
         body:JSON.stringify({apiKey,campaignName:campaign.name,destination:"+"+job.to,
-          userName:job.userName,templateParams:params,source:"SIR CRM"}),
+          userName:job.userName,templateParams:params,source:"SIR CRM",...(media?{media:{url:media.url,filename:media.filename}}:{})}),
         signal:AbortSignal.timeout(10000),
       });
       if(response.status!==200){
