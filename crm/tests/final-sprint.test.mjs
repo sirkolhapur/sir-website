@@ -101,7 +101,7 @@ test("AiSensy queue leaves ambiguous transport failures unknown",async()=>{
 test("Scholarship campaign requires the approved poster and passes media to AiSensy",async()=>{
   const key="sir_sage_scholarship_invite:mr";
   const job={template_name:"sir_sage_scholarship_invite",language:"mr",to:"919999999999",userName:"Synthetic",templateParams:[]};
-  const media={url:"https://sir.net.in/assets/sage-scholarship-2026.png",filename:"SAGE-Scholarship-2026.png"};
+  const media={url:"https://sir.net.in/talent-hunt/sage-scholarship-2026.jpg",filename:"sage-scholarship-2026.jpg"};
   let payload;
   const transport=async(url,request)=>{payload=JSON.parse(request.body);return new Response(null,{status:200});};
   const adapter=createAiSensyProvider({apiKey:"synthetic",campaigns:{[key]:{name:"SIR SAGE Scholarship Invite",paramCount:0,media}},transport});
@@ -110,4 +110,16 @@ test("Scholarship campaign requires the approved poster and passes media to AiSe
   assert.deepEqual(payload.templateParams,[]);
   const invalid=createAiSensyProvider({apiKey:"synthetic",campaigns:{[key]:{name:"SIR SAGE Scholarship Invite",paramCount:0}},transport:async()=>assert.fail("Missing media must not send")});
   await assert.rejects(invalid.sendTemplate(job),{retryable:false});
+});
+
+test("SAGE dispatch cutoff is inclusive and does not block unrelated campaigns",async()=>{
+  const deadline=Date.parse("2026-12-20T11:00:00+05:30");
+  const campaigns={"sir_sage_scholarship_invite:mr":{name:"SAGE",paramCount:0,fields:[]},"welcome:en":{name:"Welcome",paramCount:0,fields:[]}};
+  for(const [time,expected] of [[deadline-1,["accepted","accepted"]],[deadline,["failed","accepted"]],[deadline+1,["failed","accepted"]]]){
+    const outcomes=[],sent=[];
+    const jobs=[{template_name:"sir_sage_scholarship_invite",language:"mr"},{template_name:"welcome",language:"en"}].map((j,i)=>({...j,lease_token:String(i),student_name:"Synthetic",to:"919999999999"}));
+    await runAiSensyQueue({campaigns,now:()=>time,rpc:async(name,args)=>name==="crm_lease_aisensy_messages"?jobs:outcomes.push(args.p_outcome),provider:{sendTemplate:async(job)=>{sent.push(job.template_name);return {accepted:true};}}});
+    assert.deepEqual(outcomes,expected);
+    assert.equal(sent.includes("sir_sage_scholarship_invite"),time<deadline);
+  }
 });
