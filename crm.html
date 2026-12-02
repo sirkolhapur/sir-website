@@ -1070,10 +1070,11 @@ async function openLead(id) {
     <button class="btn gold" type="submit" ${!OPEN.includes(l.status)||l.crm_held_at?"disabled":""}>Save follow-up</button>
     ${!OPEN.includes(l.status)||l.crm_held_at?"<p>Only active enquiries can be scheduled.</p>":""}</form>
     </div><div id="profileWhatsApp" hidden>
-    ${p ? `<a class="btn green" href="https://wa.me/${esc(p)}" target="_blank" rel="noopener" data-wa="opened chat">Open WhatsApp</a>` : ""}
-    <div class="card"><h3>WhatsApp</h3>${p ? `<div class="wa">${T.map(([t, m]) => `<a target="_blank" rel="noopener" href="https://wa.me/${esc(p)}?text=${hi(m)}" data-wa="${esc(t)}">${esc(t)} ↗</a>`).join("")}</div>` : '<div class="empty">No phone number.</div>'}</div>
-    <section class="card"><h3>WhatsApp Communication</h3>
-      <button class="btn sm" data-communication="${esc(l.id)}">Open messages</button><div id="studentMessages" role="status"></div></section>
+    <section class="card"><h3>Open WhatsApp</h3><p>Use the WhatsApp account signed in on this device. CRM records the chat opening, not message delivery.</p>${p ? `<a class="btn green" href="https://wa.me/${esc(p)}" target="_blank" rel="noopener" data-wa="opened chat">Open WhatsApp ↗</a>` : "<p>No phone number available.</p>"}</section>
+    <div class="card"><h3>Quick replies · manual</h3>${p ? `<div class="wa">${T.map(([t, m]) => `<a target="_blank" rel="noopener" href="https://wa.me/${esc(p)}?text=${hi(m)}" data-wa="${esc(t)}">${esc(t)} ↗</a>`).join("")}</div>` : '<div class="empty">No phone number.</div>'}</div>
+    <section class="card"><h3>Official SIR messaging</h3><p>Send approved templates through the configured provider, or use the official inbox for live replies. API delivery requires an active provider connection.</p>
+      <a class="btn sm" href="https://app.aisensy.com/" target="_blank" rel="noopener noreferrer">AiSensy inbox ↗</a>
+      <button class="btn sm" data-communication="${esc(l.id)}">CRM message history &amp; templates</button><div id="studentMessages" role="status"></div></section>
     </div><div id="profileMoreDetails" hidden><div id="studentJourney">${journeyMarkup(l)}</div>
     <form class="card" id="editForm"><h3>Stage & details</h3><div class="grid2">
       <label>Stage<select name="status">${STAGES.filter(([value]) => isLead() || value !== "approved" || value === l.status).map(([v, t]) => `<option value="${v}"${v === l.status ? " selected" : ""}>${t}</option>`).join("")}</select></label>
@@ -1123,7 +1124,7 @@ async function loadMessages(id) {
     `<form id="messageForm"><label>Approved template<select name="template" required><option value="">Choose template</option>
       ${templates.data.map(t=>`<option value="${esc(t.id)}">${esc(t.template_name)} (${esc(t.language)})</option>`).join("")}</select></label>
       <label>Schedule (IST, optional)<input type="datetime-local" name="schedule"></label>
-      <button class="btn gold" type="submit" ${templates.data.length?"":"disabled"}>Queue message</button></form>
+      <button class="btn gold" type="submit" ${templates.data.length?"":"disabled"}>Queue message</button>${templates.data.length?"":"<p>No approved CRM templates configured. Use the official inbox until the API is activated.</p>"}</form>
       <button class="btn sm" data-consent="yes">Record verified opt-in</button><button class="btn sm" data-consent="no">Opt out</button>`;
 }
 function journeyMarkup(lead,milestones=[],enrolledAt=null) {
