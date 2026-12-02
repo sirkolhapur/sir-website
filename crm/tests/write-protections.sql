@@ -371,3 +371,39 @@ begin
 end;
 $$;
 rollback;
+
+-- Exercise the actual SAGE trigger, including deletion and re-registration.
+begin;
+create trigger crm_test_sage_registration after insert or update or delete
+  on public.talent_hunt_registrations for each row execute function public.crm_on_sage_registration();
+do $$
+declare
+  reg uuid:=gen_random_uuid();
+  replacement uuid:=gen_random_uuid();
+  lead uuid;
+  archived_reg uuid:=gen_random_uuid();
+  archived_lead uuid;
+begin
+  perform set_config('crm_test.actor','00000000-0000-4000-8000-000000000001',true);
+  perform set_config('crm_test.role','admin',true);
+  insert into talent_hunt_registrations(id,student_name,whatsapp_number)
+    values(reg,'Synthetic rollback','0000000081');
+  select id into lead from admissions where sage_registration_id=reg;
+  assert lead is not null;
+  insert into admission_activities(admission_id,kind,note) values(lead,'note','Retain history');
+  delete from talent_hunt_registrations where id=reg;
+  assert exists(select 1 from admissions where id=lead and sage_registration_id is null);
+  assert exists(select 1 from admission_activities where admission_id=lead and note='Retain history');
+  insert into talent_hunt_registrations(id,student_name,whatsapp_number)
+    values(replacement,'Synthetic rollback','0000000081');
+  assert exists(select 1 from admissions where id=lead and sage_registration_id=replacement);
+  assert (select count(*) from admissions where phone='0000000081')=1;
+  insert into talent_hunt_registrations(id,student_name,whatsapp_number)
+    values(archived_reg,'Synthetic archived rollback','0000000082');
+  select id into archived_lead from admissions where sage_registration_id=archived_reg;
+  assert archived_lead is not null;
+  perform crm_set_archive_v1(archived_lead,true,'Synthetic archive');
+  delete from talent_hunt_registrations where id=archived_reg;
+  assert exists(select 1 from admissions where id=archived_lead and archived_at is not null and sage_registration_id=archived_reg);
+end $$;
+rollback;
