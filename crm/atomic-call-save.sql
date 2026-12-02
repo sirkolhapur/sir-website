@@ -17,6 +17,8 @@ begin
  values(p_admission_id,v_actor,'call',p_outcome,nullif(btrim(p_note),''),p_interest,p_request_id) returning id into v_id;
  update public.admissions set
  assigned_to=case when v_role='counsellor' and assigned_to is null then v_staff else assigned_to end,
+ interest=coalesce((jsonb_populate_record(null::public.admissions,jsonb_build_object('interest',p_interest))).interest,interest),
+ last_contacted_at=case when p_outcome in ('connected','call_back') then clock_timestamp() else last_contacted_at end,
  next_follow_up_at=case when p_lost or p_outcome in ('not_interested','wrong_number') then null else p_next end,
  status=case when p_outcome='wrong_number' then 'closed'::public.admission_status when p_lost or p_outcome='not_interested' then 'rejected'::public.admission_status else status end,
  lost_reason=case when p_outcome='wrong_number' then null when p_lost or p_outcome='not_interested' then 'Not serious / just enquiry' else lost_reason end

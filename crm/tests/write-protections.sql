@@ -1,0 +1,122 @@
+-- Run with psql -X -v ON_ERROR_STOP=1 -f crm/tests/write-protections.sql against an empty disposable PostgreSQL database.
+begin;
+create role anon;
+create role authenticated;
+create schema auth;
+create function auth.uid() returns uuid language sql stable as $$
+  select nullif(current_setting('crm_test.actor',true),'')::uuid
+$$;
+create function public.crm_role() returns text language sql stable as $$
+  select nullif(current_setting('crm_test.role',true),'')
+$$;
+create function public.crm_staff_id() returns uuid language sql stable as $$ select auth.uid() $$;
+create type public.admission_status as enum ('new','contacted','processing','approved','rejected','closed');
+create table public.admissions (
+  id uuid primary key default gen_random_uuid(), student_name text, phone text,
+  status public.admission_status not null default 'new', assigned_to uuid,
+  created_at timestamptz not null default now(), updated_at timestamptz not null default now(),
+  interest text, last_contacted_at timestamptz, next_follow_up_at timestamptz, lost_reason text
+);
+create table public.admission_activities (
+  id bigint generated always as identity primary key, admission_id uuid references public.admissions,
+  created_at timestamptz not null default now(), actor_user_id uuid, kind text, note text, outcome text, interest text
+);
+grant usage on schema auth to authenticated;
+grant select,insert,update,delete on admissions,admission_activities to authenticated;
+insert into admissions(id,student_name,phone,status)
+values ('00000000-0000-4000-8000-000000000009','Synthetic historical','0000000009','approved');
+commit;
+\ir ../archive-restore.sql
+\ir ../archive-protection.sql
+\ir ../atomic-call-save.sql
+\ir ../write-protections.sql
+\ir ../confirmation-and-counts.sql
+\ir ../report-summary.sql
+\ir ../followup-tasks.sql
+
+begin;
+set local role authenticated;
+select set_config('crm_test.actor','00000000-0000-4000-8000-000000000001',true);
+select set_config('crm_test.role','admin',true);
+do $$
+declare
+  lead uuid;
+  sibling uuid;
+  activity bigint;
+  saved_time timestamptz;
+  counts jsonb;
+  task bigint;
+  next_date timestamptz := now()+interval '2 days';
+begin
+  insert into admissions(student_name,phone) values('Synthetic Alpha','+91 0000000001') returning id into lead;
+  insert into admissions(student_name,phone) values('Synthetic Beta','0000000001') returning id into sibling;
+  assert crm_phone_in_use('0000000001');
+  begin
+    insert into admissions(student_name,phone) values('  SYNTHETIC   ALPHA ','0000000001');
+    raise exception 'Duplicate insert succeeded';
+  exception when unique_violation then null;
+  end;
+  begin
+    update admissions set archived_at=now() where id=lead;
+    raise exception 'Direct archive succeeded';
+  exception when insufficient_privilege then null;
+  end;
+  perform crm_set_archive_v1(lead,true,'Synthetic reason');
+  assert (select count(*) from crm_archive_audit where admission_id=lead and archived)=1;
+  begin
+    insert into admission_activities(admission_id,kind,note) values(lead,'note','Blocked');
+    raise exception 'Archived activity insert succeeded';
+  exception when insufficient_privilege then null;
+  end;
+  perform crm_set_archive_v1(lead,false,'Synthetic restore');
+  assert (select count(*) from crm_archive_audit where admission_id=lead and not archived)=1;
+  activity := crm_save_call_v1(lead,'00000000-0000-4000-8000-000000000002','connected','Synthetic note','interested',now(),false);
+  assert activity=crm_save_call_v1(lead,'00000000-0000-4000-8000-000000000002','connected','Synthetic note','interested',now(),false);
+  assert (select count(*) from admission_activities where admission_id=lead)=1;
+  assert (select interest from admissions where id=lead)='interested';
+  select id into task from crm_followup_tasks where admission_id=lead and state='pending';
+  assert task is not null;
+  assert crm_complete_followup(task,next_date);
+  assert not crm_complete_followup(task,next_date);
+  assert (select count(*) from crm_followup_tasks where admission_id=lead and state='completed')=1;
+  assert (select count(*) from crm_followup_tasks where admission_id=lead and state='pending' and scheduled_at=next_date)=1;
+  assert (crm_report_summary()->>'interested')::int=1;
+  update admissions set status='approved' where id=lead returning admission_confirmed_at into saved_time;
+  assert saved_time is not null;
+  update admissions set admission_confirmed_at='2000-01-01' where id=lead;
+  assert (select admission_confirmed_at from admissions where id=lead)=saved_time;
+  counts := crm_dashboard_counts_v1();
+  assert (counts->>'approved_month')::int=1;
+  assert (counts->>'unknown_confirmation_date')::int=1;
+  perform set_config('crm_test.role','counsellor',true);
+  begin
+    perform crm_set_archive_v1(sibling,true,'Synthetic unauthorized');
+    raise exception 'Counsellor archive succeeded';
+  exception when insufficient_privilege then null;
+  end;
+  assert (select count(*) from crm_archive_audit)=0;
+end
+$$;
+rollback;
+
+begin;
+\timing on
+insert into admissions(student_name,phone)
+  select 'Synthetic count ' || i, '08' || lpad(i::text,8,'0') from generate_series(1,10000) i;
+set local role authenticated;
+select set_config('crm_test.actor','00000000-0000-4000-8000-000000000001',true);
+select set_config('crm_test.role','admin',true);
+do $$ begin
+  assert (crm_report_summary()->>'total')::int=10001;
+  assert (crm_dashboard_counts_v1()->>'open')::int=10000;
+end $$;
+reset role;
+insert into admissions(student_name,phone)
+  select 'Synthetic count ' || i, '08' || lpad(i::text,8,'0') from generate_series(10001,50000) i;
+set local role authenticated;
+do $$ begin
+  assert (crm_report_summary()->>'total')::int=50001;
+  assert (crm_dashboard_counts_v1()->>'open')::int=50000;
+  assert (select count(*) from (select id from admissions where archived_at is null and status='new' order by created_at desc,id desc offset 49970 limit 30) page)=30;
+end $$;
+rollback;
