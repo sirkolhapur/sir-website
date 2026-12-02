@@ -240,7 +240,7 @@ function vAll() {
     (list.length ? list.map(row).join("") : `<div class="empty">No enquiries match.</div>`);
 }
 function vBoard() {
-  return `<div class="board">${STAGES.map(([st, label]) => { const items = S.leads.filter((l) => l.status === st); return `<div class="col"><h4>${label} <i>${items.length}</i></h4>${items.slice(0, 60).map((l) => `<div class="mini" data-open="${esc(l.id)}"><b>${esc(l.student_name)}</b><small>${esc(l.course_interest || SOURCE[l.source] || "")}${isLead() ? " · " + esc(nameOf(l.assigned_to)) : ""}</small></div>`).join("") || '<div class="empty">—</div>'}</div>`; }).join("")}</div>`;
+  return `<div class="board">${STAGES.map(([st, label]) => { const items = S.leads.filter((l) => l.status === st); return `<div class="col"><h4>${label} <i>${items.length}</i></h4>${items.slice(0, S.boardLimits?.[st] || 60).map((l) => `<div class="mini" data-open="${esc(l.id)}"><b>${esc(l.student_name)}</b><small>${esc(l.course_interest || SOURCE[l.source] || "")}${isLead() ? " · " + esc(nameOf(l.assigned_to)) : ""}</small></div>`).join("") || '<div class="empty">—</div>'}${items.length > (S.boardLimits?.[st] || 60) ? `<button class="btn sm" data-board-more="${esc(st)}">Show more (${items.length - (S.boardLimits?.[st] || 60)} remaining)</button>` : ""}</div>`; }).join("")}</div>`;
 }
 function vAdd() {
   return `<form class="card" id="addForm"><h3>Add an enquiry (walk-in, phone call, WhatsApp, event…)</h3><div class="grid2">
@@ -422,7 +422,7 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("mess
 // ------------------------------------------------------------ events
 document.addEventListener("click", async (e) => {
   if (e.target.closest("[data-stop]")) { const a = e.target.closest("[data-stop]"); if (a.textContent === "WA") logActivity(a.closest("[data-open]").dataset.open, "whatsapp", "opened chat", null, false); return; }
-  const t = e.target.closest("[data-tab],[data-go],[data-open],[data-close],[data-outcome],[data-in],[data-pick],[data-wa],[data-interest],[data-archive],[data-restore]");
+  const t = e.target.closest("[data-tab],[data-go],[data-open],[data-close],[data-outcome],[data-in],[data-pick],[data-wa],[data-interest],[data-archive],[data-restore],[data-board-more]");
   if (!t) { if (e.target.id === "drawer") $("drawer").classList.add("hide"); return; }
   if (t.dataset.tab) { S.tab = t.dataset.tab; return paint(); }
   if (t.dataset.go) { S.tab = t.dataset.go; if (t.dataset.go === "all") S.f.stage = "open"; return paint(); }
@@ -449,6 +449,7 @@ document.addEventListener("click", async (e) => {
     finally { t.disabled = false; }
     return;
   }
+  if (t.dataset.boardMore) { const st = t.dataset.boardMore; S.boardLimits ||= {}; S.boardLimits[st] = (S.boardLimits[st] || 60) + 60; paint(); return; }
   if (t.dataset.pick) {
     if (t.disabled || !S.me?.staff_id) return;
     const id = t.dataset.pick, staffId = S.me.staff_id;
