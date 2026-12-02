@@ -198,6 +198,14 @@ main{max-width:1100px;padding:20px 24px 100px}
 .conversationPanel #noteForm textarea{display:block;min-height:44px;margin:0;resize:vertical;max-height:24dvh;font-size:16px}
 .conversationPanel #noteForm button{min-height:44px}
 @media(max-width:480px){.homeLeadOpen .avatar{flex-basis:36px;height:36px}.homeLeadMeta{max-width:65px}.conversationPanel .dhead .avatar{display:none}}
+#kpis{grid-template-columns:repeat(3,minmax(0,1fr));padding:4px;margin-bottom:8px;border-radius:12px}
+#kpis .kpi{padding:5px 8px}#kpis .kpi b{font-size:18px}
+.homeLead{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;position:relative;padding:12px}
+.homeLeadOpen{display:grid;grid-template-columns:36px minmax(0,1fr);align-items:start;width:100%}
+.homeLeadOpen .avatar{width:36px;height:36px;grid-row:1 / 3}
+.homeLeadMeta{display:flex;align-items:center;flex-wrap:wrap;max-width:none;text-align:left;grid-column:2}
+.homeLeadText small{white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;text-align:left}
+.homeTools summary{cursor:pointer;padding:12px;font-weight:650}
 </style>
 </head>
 <body>
@@ -316,6 +324,7 @@ let archivePage = 0;
 let boardRequest = 0;
 let loadRequest = 0;
 const homeSections = [
+  ["students", "Students"],
   ["overdue", "Overdue follow-ups"],
   ["today", "Follow-ups due today"],
   ["fresh", "New enquiries"],
@@ -324,26 +333,35 @@ const homeSections = [
 function homeQuery(key) {
   const now = new Date().toISOString();
   const tomorrow = istDay(Date.now() + DAY) + "T00:00:00+05:30";
-  let query = sb.from("admissions").select("*", {count:"exact"}).is("archived_at",null).in("status",OPEN);
+  let query = studentListQuery().is("archived_at",null);
+  if (key === "students") {
+    if (!isLead()) query = query.eq("assigned_to",S.me.staff_id);
+    return query.order("last_contacted_at",{ascending:false,nullsFirst:false}).order("created_at",{ascending:false}).order("id");
+  }
+  query = query.in("status",OPEN);
   if (key === "unassigned") return query.is("assigned_to",null).order("created_at").order("id");
   if (!isLead()) query = query.eq("assigned_to",S.me.staff_id);
   if (key === "fresh") return query.eq("status","new").is("last_contacted_at",null).order("created_at").order("id");
   query = key === "overdue" ? query.lt("next_follow_up_at",now) : query.gte("next_follow_up_at",now).lt("next_follow_up_at",tomorrow);
   return query.order("next_follow_up_at").order("id");
 }
-async function loadPreviews(leads) {
-  if (!leads.length) return;
-  const {data,error}=await sb.rpc("crm_latest_activity",{p_ids:[...new Set(leads.map(lead=>lead.id))]});
-  if (error) return;
-  const previews=new Map(data.map(activity=>[activity.admission_id,activity]));
-  leads.forEach(lead=>{ lead.preview=previews.get(lead.id); });
+function studentListQuery() {
+  return sb.from("admissions")
+    .select("*,conversation:admission_activities(kind,note,created_at,id)",{count:"exact"})
+    .in("conversation.kind",["call","note"]).neq("conversation.note","")
+    .order("created_at",{referencedTable:"conversation",ascending:false})
+    .order("id",{referencedTable:"conversation",ascending:false})
+    .limit(1,{referencedTable:"conversation"});
+}
+function setConversationPreviews(leads) {
+  for (const lead of leads) lead.preview = lead.conversation?.[0];
 }
 async function loadHome() {
   const pages=await Promise.all(homeSections.filter(([key])=>key!=="unassigned" || isLead()).map(async ([key]) => {
     const page = homePages.get(key) || 0;
     return [key, await homeQuery(key).range(page*pageSize,(page+1)*pageSize-1)];
   }));
-  await loadPreviews(pages.flatMap(([,result])=>result.data || []));
+  setConversationPreviews(pages.flatMap(([,result])=>result.data || []));
   return pages;
 }
 async function loadBoard() {
@@ -413,9 +431,9 @@ function paint() {
   }
   const counts = S.counts || {};
   $("kpis").innerHTML = [
-    ["Open enquiries", counts.open, "", "all"], ["Follow-ups today", counts.today, "warn", "tasks"],
+    ["Follow-ups today", counts.today, "warn", "tasks"],
     ["Overdue follow-ups", counts.overdue, "bad", "tasks"], ["New, not called", counts.fresh, "warn", "today"],
-    ["Admitted this month", counts.approved_month, "ok", "reports"],
+    
   ].map(([l, v, t, go]) => `<div class="kpi ${t}" data-go="${go}" ${go==="tasks"?`data-bucket="${t==="warn"?"today":"overdue"}"`:""}><span>${l}</span><b>${v ?? "—"}</b></div>`).join("");
   const tabs = [["today", "Home"], ["all", "Leads"], ["add", "Add"], ["tasks", "Tasks"], ["reports", "Reports"]];
   if (S.me.role !== "admin" && S.tab === "archive") S.tab = "today";
@@ -502,8 +520,8 @@ function vToday() {
   const actions=[["add","New lead"],["board","Pipeline"],["script","Call script"],["inbox","WhatsApp"]];
   if(S.me.role==="counsellor") actions.push(["claim","Claim next"]);
   if(S.me.role==="admin") actions.push(["archive","Archived"]);
-  return `<div class="homeIntro"><h2>Hello, ${esc(S.me.full_name)}</h2></div><form id="homeSearch"><label>Find a student<input name="query" placeholder="Student, parent, mobile or school"></label><button type="submit" class="btn">Search</button></form>
-    <div class="appQuick">${actions.map(([id,label])=>`<button type="button" ${id==="claim"?'data-claim-next="1"':`data-tab="${id}"`}><span class="actionIcon">${appIcon(id)}</span>${label}</button>`).join("")}</div>`+renderHomeSections(homeSections);
+  return `<form id="homeSearch"><label>Find a student<input name="query" placeholder="Student, parent, mobile or school"></label><button type="submit" class="btn">Search</button></form>
+    ${renderHomeSections(homeSections.slice(0,1))}<details class="homeTools"><summary>Work queues and shortcuts</summary><div class="appQuick">${actions.map(([id,label])=>`<button type="button" ${id==="claim"?'data-claim-next="1"':`data-tab="${id}"`}><span class="actionIcon">${appIcon(id)}</span>${label}</button>`).join("")}</div>${renderHomeSections(homeSections.slice(1))}</details>`;
 }
 const taskBuckets = [["overdue","Overdue"],["today","Due Today"],["upcoming","Upcoming"],["completed","Completed Today"]];
 const taskState = {bucket:"overdue",page:0,request:0,assignee:"",date:"",result:null};
@@ -566,7 +584,7 @@ async function loadDirectory(reset=false) {
   directory.loading=true; directory.error=""; directory.rows=[];
   if(S.tab==="all") paint();
   try {
-    let q=sb.from("admissions").select("*",{count:"exact"}).is("archived_at",null);
+    let q=studentListQuery().is("archived_at",null);
     if(f.stage==="open") q=q.in("status",OPEN); else if(f.stage) q=q.eq("status",f.stage);
     if(f.source) q=q.eq("source",f.source);
     if(f.interest) q=f.interest==="none"?q.is("interest",null):q.eq("interest",f.interest);
@@ -588,7 +606,7 @@ async function loadDirectory(reset=false) {
     if(term) q=q.or(["student_name","parent_name","phone","school_name"].map(k=>k+'.ilike."%'+term+'%"').join(","));
     const r=await q.order("created_at",{ascending:false}).order("id",{ascending:false}).range(directory.page*50,directory.page*50+49);
     if(seq!==directory.seq||actor!==S.me) return;
-    if (!r.error) await loadPreviews(r.data || []);
+    if (!r.error) setConversationPreviews(r.data || []);
     if(seq!==directory.seq||actor!==S.me) return;
     if(r.error) directory.error=r.error.message;
     else {directory.rows=r.data||[];directory.total=r.count||0;}
