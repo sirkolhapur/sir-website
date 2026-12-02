@@ -206,6 +206,15 @@ main{max-width:1100px;padding:20px 24px 100px}
 .homeLeadMeta{display:flex;align-items:center;flex-wrap:wrap;max-width:none;text-align:left;grid-column:2}
 .homeLeadText small{white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;text-align:left}
 .homeTools summary{cursor:pointer;padding:12px;font-weight:650}
+ .profileSummary{display:flex;align-items:center;gap:10px;padding:9px 14px;background:white;border-bottom:1px solid var(--line);font-size:13px}
+.conversationPanel .profileActions .btn{border:0;border-radius:0;background:white}
+.conversationPanel .profileActions .btn+ .btn{border-left:1px solid var(--line)}
+.profileSheet{box-sizing:border-box;position:fixed;inset:auto 0 0;width:min(100%,720px);max-width:none;max-height:86dvh;margin:0 auto;padding:14px 16px calc(14px + env(safe-area-inset-bottom));border:1px solid var(--line);border-radius:18px 18px 0 0;background:white;color:var(--navy);overflow:auto}
+.profileSheet::backdrop{background:#071b3a80}
+.conversationPanel:has(.profileSheet[open]) #noteForm{visibility:hidden}
+.sheetHead{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}
+.sheetHead h3{margin:0;font-size:20px}.sheetHead button{min-width:44px;min-height:44px;font-size:20px}
+.profileSheet #callForm{padding:0;border:0;margin:0}.profileSheet #callForm textarea{min-height:56px}.profileSheet #callForm button[type=submit]{width:100%}
 </style>
 </head>
 <body>
@@ -934,9 +943,10 @@ function restoreCallDraft(id) {
   form.next.value=draft.next || "";
   form.dataset.outcome=draft.outcome || "";
   form.dataset.interest=draft.interest || "";
-  for(const button of form.querySelectorAll("[data-outcome],[data-interest]")) {
-    const on=button.dataset.outcome?button.dataset.outcome===draft.outcome:button.dataset.interest===draft.interest;
-    button.classList.toggle("on",on); button.setAttribute("aria-pressed",String(on));
+  form.elements.outcome.value=form.dataset.outcome;
+  if (form.elements.interest) {
+    form.elements.interest.value=form.dataset.interest;
+    $("callInterest").hidden=form.dataset.outcome!=="connected";
   }
 }
 function closeLead() {
@@ -1027,22 +1037,23 @@ async function openLead(id) {
     ["Follow-up", `${who}, just following up on ${l.student_name}'s admission enquiry at SIR Kolhapur. Do you have any questions I can help with?`],
     ["Scholarship test", `${who}, ${l.student_name} can appear for the SAGE Talent Hunt scholarship test at SIR Kolhapur. Shall I share the registration details?`],
   ];
-  d.innerHTML = `<div class="panel conversationPanel"><div class="dhead"><span class="avatar" aria-hidden="true">${esc((l.student_name||"?").trim().slice(0,1).toUpperCase())}</span><div><h2>${esc(l.student_name)}</h2><small>${esc([l.parent_name && "Parent: " + l.parent_name, l.student_class, l.school_name].filter(Boolean).join(" · "))}</small></div><button class="btn sm x" data-close="1">← Back</button></div>
-    <div class="profileActions">${l.phone ? `<a class="btn gold" href="tel:${esc(l.phone)}">Call</a><a class="btn green" href="https://wa.me/${esc(p)}" target="_blank" rel="noopener" data-wa="opened chat">WhatsApp</a>` : ""}<button class="btn" data-profile-section="callForm">Follow-up</button><button class="btn" data-profile-section="editForm">Details</button></div>
-    <div class="profileBody" id="profileBody">
-    <details class="profileTools"><summary>Student information and actions</summary>
-    <div class="facts"><span class="pill ${esc(l.status)}">${esc(STAGE[l.status])}</span><span>📞 ${esc(l.phone || "—")}</span>${l.email ? `<span>✉ ${esc(l.email)}</span>` : ""}<span>Source: ${esc(SOURCE[l.source] || l.source)}</span><span>Received ${fmt(l.created_at)}</span>${l.course_interest ? `<span>Course: ${esc(l.course_interest)}</span>` : ""}<span>Next follow-up: ${fmt(l.next_follow_up_at)}</span>${isLead() ? `<span>Counsellor: ${esc(nameOf(l.assigned_to))}</span>` : ""}</div>
-    ${l.message ? `<div class="card" style="padding:12px"><small style="color:var(--muted)">Enquiry message</small><p>${esc(l.message)}</p></div>` : ""}
-    <form class="card" id="callForm"><h3>After the call — save what happened</h3><div class="ask">How did the call go?</div><div class="outcomes">${OUTCOMES.map(([v, t]) => `<button type="button" data-outcome="${v}" aria-pressed="false">${t}</button>`).join("")}</div>
-      ${S.hasInterest ? `<div class="ask">Is the student interested?</div><div class="outcomes">${INTEREST.map(([v, t]) => `<button type="button" data-interest="${v}" aria-pressed="false">${t}</button>`).join("")}</div>` : ""}
-      <label>Note — what was discussed<textarea name="note" maxlength="2000" placeholder="What they said, doubts, fees, timing…"></textarea></label>
+  d.innerHTML = `<div class="panel conversationPanel"><div class="dhead"><span class="avatar" aria-hidden="true">${esc((l.student_name||"?").trim().slice(0,1).toUpperCase())}</span><div><h2>${esc(l.student_name)}</h2><small>${esc([l.student_class, l.school_name].filter(Boolean).join(" · "))}</small></div><button class="btn sm x" data-close="1">← Back</button></div>
+    <div class="profileSummary"><span class="pill ${esc(l.status)}">${esc(l.crm_held_at ? "On hold" : STAGE[l.status] || l.status)}</span><span>${l.next_follow_up_at ? "Next follow-up · " + fmt(l.next_follow_up_at) : "No follow-up scheduled"}</span></div>
+    <div class="profileActions">${l.phone ? `<a class="btn" href="tel:${esc(l.phone)}">Call</a>` : ""}<button class="btn" data-profile-section="waSheet">WhatsApp</button><button class="btn" data-profile-section="callSheet">Log call</button><button class="btn" data-profile-section="infoSheet">Details</button></div>
+    <dialog class="profileSheet" id="callSheet" aria-labelledby="callSheetTitle"><div class="sheetHead"><h3 id="callSheetTitle">Log call</h3><button type="button" class="btn sm" data-sheet-close="1" aria-label="Close Log call">×</button></div>    <form class="card" id="callForm"><label>Call outcome<select name="outcome" required><option value="">Choose an outcome</option>${OUTCOMES.map(([v,t])=>`<option value="${v}">${t}</option>`).join("")}</select></label>
+      ${S.hasInterest ? `<label id="callInterest" hidden>Interest<select name="interest"><option value="">Choose interest</option>${INTEREST.map(([v,t])=>`<option value="${v}">${t}</option>`).join("")}</select></label>` : ""}
+      <label>Conversation note<textarea name="note" rows="2" maxlength="2000" placeholder="What they said, doubts, fees, timing…"></textarea></label>
       ${canUseVoice()?'<button type="button" class="btn sm" data-voice="1">Dictate note</button>':""}
-      <label style="margin-top:8px">Next contact date and time<input name="next" type="datetime-local" value="${l.next_follow_up_at && new Date(l.next_follow_up_at) > new Date() ? toLocal(l.next_follow_up_at) : ""}"></label>
+      <label style="margin-top:8px">Next follow-up<input name="next" type="datetime-local" value="${l.next_follow_up_at && new Date(l.next_follow_up_at) > new Date() ? toLocal(l.next_follow_up_at) : ""}"></label>
       <div class="quick"><button type="button" data-in="2h">Today (+2 hours)</button><button type="button" data-in="tom">Tomorrow 10 am</button><button type="button" data-in="3d">In 3 days</button><button type="button" data-in="7d">In a week</button><button type="button" data-in="none">No follow-up</button></div>
       <button class="btn gold" type="submit" style="margin-top:8px">Save conversation</button></form>
-    <div class="card"><h3>WhatsApp</h3>${p ? `<div class="wa">${T.map(([t, m]) => `<a target="_blank" rel="noopener" href="https://wa.me/${esc(p)}?text=${hi(m)}" data-wa="${esc(t)}">${esc(t)} ↗</a>`).join("")}</div>` : '<div class="empty">No phone number.</div>'}</div>
-    <section class="card"><h3>WhatsApp Communication</h3>
+</dialog>
+    <dialog class="profileSheet" id="waSheet" aria-labelledby="waSheetTitle"><div class="sheetHead"><h3 id="waSheetTitle">WhatsApp</h3><button type="button" class="btn sm" data-sheet-close="1" aria-label="Close WhatsApp">×</button></div>${p ? `<a class="btn green" href="https://wa.me/${esc(p)}" target="_blank" rel="noopener" data-wa="opened chat">Open WhatsApp chat</a>` : ""}    <div class="card"><h3>Message templates</h3>${p ? `<div class="wa">${T.map(([t, m]) => `<a target="_blank" rel="noopener" href="https://wa.me/${esc(p)}?text=${hi(m)}" data-wa="${esc(t)}">${esc(t)} ↗</a>`).join("")}</div>` : '<div class="empty">No phone number.</div>'}</div>
+    <section class="card"><h3>Message history</h3>
       <button class="btn sm" data-communication="${esc(l.id)}">Open messages</button><div id="studentMessages" role="status"></div></section>
+</dialog>
+    <dialog class="profileSheet" id="infoSheet" aria-labelledby="infoSheetTitle"><div class="sheetHead"><h3 id="infoSheetTitle">Student details</h3><button type="button" class="btn sm" data-sheet-close="1" aria-label="Close Student details">×</button></div>    <div class="facts">${l.parent_name ? `<span>Parent: ${esc(l.parent_name)}</span>` : ""}<span class="pill ${esc(l.status)}">${esc(STAGE[l.status])}</span><span>📞 ${esc(l.phone || "—")}</span>${l.email ? `<span>✉ ${esc(l.email)}</span>` : ""}<span>Source: ${esc(SOURCE[l.source] || l.source)}</span><span>Received ${fmt(l.created_at)}</span>${l.course_interest ? `<span>Course: ${esc(l.course_interest)}</span>` : ""}<span>Next follow-up: ${fmt(l.next_follow_up_at)}</span>${isLead() ? `<span>Counsellor: ${esc(nameOf(l.assigned_to))}</span>` : ""}</div>
+    ${l.message ? `<div class="card" style="padding:12px"><small style="color:var(--muted)">Enquiry message</small><p>${esc(l.message)}</p></div>` : ""}
     <div id="studentJourney">${journeyMarkup(l)}</div>
     <form class="card" id="editForm"><h3>Stage & details</h3><div class="grid2">
       <label>Stage<select name="status">${STAGES.filter(([value]) => isLead() || value !== "approved" || value === l.status).map(([v, t]) => `<option value="${v}"${v === l.status ? " selected" : ""}>${t}</option>`).join("")}</select></label>
@@ -1054,7 +1065,9 @@ async function openLead(id) {
       ${isLead() ? `<label>Counsellor<select name="assigned_to"><option value="">Unassigned</option>${S.counsellors.map((c) => `<option value="${esc(c.id)}"${c.id === l.assigned_to ? " selected" : ""}>${esc(c.full_name)} (${c.open_leads} open)</option>`).join("")}</select></label>` : ""}
       </div>
       <button class="btn gold" type="submit" style="margin-top:10px">Save</button></form>
-    ${S.me.role === "admin" ? `<button class="btn sm danger" data-archive="${esc(l.id)}" ${l.status === "approved" ? "disabled" : ""}>Archive enquiry</button>` : ""}</details>
+    ${S.me.role === "admin" ? `<button class="btn sm danger" data-archive="${esc(l.id)}" ${l.status === "approved" ? "disabled" : ""}>Archive enquiry</button>` : ""}
+</dialog>
+    <div class="profileBody" id="profileBody">
     <section class="conversationHistory" aria-label="Conversation history">
       <button type="button" class="btn sm hide" id="historyMore">Load older activity</button>
       <p id="historyStatus" role="status"></p><div class="timeline" id="historyList"></div>
@@ -1209,7 +1222,7 @@ $("remindBtn").onclick = async () => {
 // ------------------------------------------------------------ events
 document.addEventListener("click", async (e) => {
   if (e.target.closest("[data-stop]")) { const a = e.target.closest("[data-stop]"); if (a.textContent === "WA") logActivity(a.dataset.leadId || a.closest("[data-open]").dataset.open, "whatsapp", "opened chat", null, false); return; }
-  const t = e.target.closest("[data-tab],[data-go],[data-open],[data-close],[data-outcome],[data-in],[data-voice],[data-claim-next],[data-wa],[data-interest],[data-archive],[data-restore],[data-profile-section],[data-board-page],[data-board-retry],[data-home-page],[data-task-page],[data-hold],[data-enrol],[data-communication],[data-resolve],[data-media],[data-consent],[data-campaign],[data-export-report],[data-archive-page],[data-bulk],[data-report-dimension],[data-directory]");
+  const t = e.target.closest("[data-tab],[data-go],[data-open],[data-close],[data-outcome],[data-in],[data-voice],[data-claim-next],[data-wa],[data-interest],[data-archive],[data-restore],[data-profile-section],[data-sheet-close],[data-board-page],[data-board-retry],[data-home-page],[data-task-page],[data-hold],[data-enrol],[data-communication],[data-resolve],[data-media],[data-consent],[data-campaign],[data-export-report],[data-archive-page],[data-bulk],[data-report-dimension],[data-directory]");
   if (!t) { if (e.target.id === "drawer") closeLead(); return; }
   if (t.dataset.bulk && !t.disabled && isLead()) {
     if (t.dataset.bulk==="import") return importBulk();
@@ -1297,17 +1310,13 @@ document.addEventListener("click", async (e) => {
     return;
   }
   if (t.dataset.open) return openLead(t.dataset.open);
+  if (t.dataset.sheetClose) return t.closest("dialog").close();
   if (t.dataset.profileSection) {
-    const section = $(t.dataset.profileSection);
-    if (section) {
-      section.closest("details").open = true;
-      section.scrollIntoView({block:"start"});
-    }
+    const sheet = $(t.dataset.profileSection);
+    if (sheet && !sheet.open) sheet.showModal();
     return;
   }
   if (t.dataset.close) return closeLead();
-  if (t.dataset.outcome) { document.querySelectorAll("[data-outcome]").forEach((b) => {b.classList.toggle("on", b === t); b.setAttribute("aria-pressed",String(b===t));}); const f = $("callForm"); f.dataset.outcome = t.dataset.outcome;
-    const def = { not_answered: "2h", switched_off: "2h", call_back: "tom", connected: "3d", wrong_number: "none", not_interested: "none" }[t.dataset.outcome]; f.next.value = quickTime(def); saveCallDraft(f); return; }
   if(t.dataset.voice && canUseVoice() && !t.disabled) {
     const form=$("callForm");
     const recognition=new LocalSpeech();
@@ -1326,8 +1335,6 @@ document.addEventListener("click", async (e) => {
     return;
   }
   if (t.dataset.in) { $("callForm").next.value = quickTime(t.dataset.in); saveCallDraft($("callForm")); return; }
-  if (t.dataset.interest) { const f = $("callForm"); const same = f.dataset.interest === t.dataset.interest; f.dataset.interest = same ? "" : t.dataset.interest;
-    f.querySelectorAll("[data-interest]").forEach((b) => {b.classList.toggle("on", !same && b === t);b.setAttribute("aria-pressed",String(!same && b===t));}); if (!same && t.dataset.interest === "not_interested") f.next.value = ""; saveCallDraft(f); return; }
   if (t.dataset.archive || t.dataset.restore) {
     if (S.me?.role !== "admin" || t.disabled) return;
     const archive = Boolean(t.dataset.archive), id = t.dataset.archive || t.dataset.restore;
@@ -1522,6 +1529,7 @@ document.addEventListener("submit", async (e) => {
       const latest=draftStore.get("call:"+id);
       if(latest?.requestId===requestId && latest.text===pending.text && latest.next===pending.next
           && latest.outcome===pending.outcome && latest.interest===pending.interest) draftStore.delete("call:"+id);
+      f.closest("dialog")?.close();
       toast("Call and follow-up saved"); await refreshAfter(id);
     } catch (_) { toast("Save not confirmed. Retry without changing the form to avoid duplicates."); }
     finally { delete f.dataset.saving; button.disabled = false; }
@@ -1603,10 +1611,27 @@ document.addEventListener("input", (e) => {
   }
   if(e.target.dataset?.f==="q"){S.f.q=e.target.value; ++directory.seq; clearTimeout(directoryTimer); directoryTimer=setTimeout(()=>{if(S.me&&S.tab==="all")loadDirectory(true);},350);} });
 document.addEventListener("change", (e) => {
-  if(e.target.form?.id==="callForm") saveCallDraft(e.target.form);
+  const form=e.target.form;
+  if (form?.id==="callForm") {
+    if (e.target.name==="outcome") {
+      const outcome=form.elements.outcome.value;
+      form.dataset.outcome=outcome;
+      const preset={not_answered:"2h",switched_off:"2h",call_back:"tom",connected:"3d",wrong_number:"none",not_interested:"none"}[outcome];
+      if (preset) form.next.value=quickTime(preset);
+      if (form.elements.interest) {
+        $("callInterest").hidden=outcome!=="connected";
+        if (outcome!=="connected") {
+          form.elements.interest.value="";
+          form.dataset.interest="";
+        }
+      }
+    }
+    if (e.target.name==="interest") form.dataset.interest=e.target.value;
+    saveCallDraft(form);
+  }
   if(e.target.form?.matches(".taskComplete")) draftStore.set("task:"+e.target.form.dataset.taskId,{next:e.target.value});
   const k = e.target.dataset?.f; if (k && k !== "q") { S.f[k] = e.target.value; loadDirectory(true); } });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeLead(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !document.querySelector(".profileSheet[open]")) closeLead(); });
 </script>
 </body>
 </html>
