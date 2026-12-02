@@ -407,3 +407,51 @@ begin
   assert exists(select 1 from admissions where id=archived_lead and archived_at is not null and sage_registration_id=archived_reg);
 end $$;
 rollback;
+
+
+-- Standalone follow-up must reschedule rather than complete tasks, and never create calls.
+\ir ../standalone-followup.sql
+begin;
+set local role authenticated;
+set crm_test.actor='00000000-0000-4000-8000-000000000001';
+set crm_test.role='admin';
+do $$
+declare
+  lead_id uuid;
+  rev timestamptz;
+  req uuid:=gen_random_uuid();
+  first_time timestamptz:=now()+interval '2 days';
+  second_time timestamptz:=now()+interval '3 days';
+begin
+  insert into admissions(student_name,phone,source,priority)
+    values('Synthetic standalone followup','0000000091','other','normal') returning id,updated_at into lead_id,rev;
+  assert crm_schedule_followup_v1(req,lead_id,rev,first_time)=lead_id;
+  assert crm_schedule_followup_v1(req,lead_id,rev,first_time)=lead_id;
+  assert (select count(*) from admission_activities where admission_id=lead_id)=1;
+  assert (select count(*) from crm_followup_tasks where admission_id=lead_id and state='pending' and scheduled_at=first_time)=1;
+  assert crm_schedule_followup_v1(gen_random_uuid(),lead_id,rev-interval '1 day',second_time) is null;
+  select updated_at into rev from admissions where id=lead_id;
+  assert crm_schedule_followup_v1(gen_random_uuid(),lead_id,rev,second_time)=lead_id;
+  assert (select count(*) from crm_followup_tasks where admission_id=lead_id and state='rescheduled')=1;
+  assert (select count(*) from crm_followup_tasks where admission_id=lead_id and state='pending' and scheduled_at=second_time)=1;
+  select updated_at into rev from admissions where id=lead_id;
+  assert crm_schedule_followup_v1(gen_random_uuid(),lead_id,rev,null)=lead_id;
+  assert not exists(select 1 from crm_followup_tasks where admission_id=lead_id and state='pending');
+  assert (select count(*) from crm_followup_tasks where admission_id=lead_id and state='cancelled')=1;
+  assert not exists(select 1 from crm_followup_tasks where admission_id=lead_id and state='completed');
+  assert not exists(select 1 from admission_activities where admission_id=lead_id and kind='call');
+  assert (select count(*) from admission_activities where admission_id=lead_id and kind='note')=3;
+  select updated_at into rev from admissions where id=lead_id;
+  begin
+    perform crm_schedule_followup_v1(gen_random_uuid(),lead_id,rev,now()-interval '1 day');
+    raise exception 'Past follow-up accepted';
+  exception when invalid_parameter_value then null;
+  end;
+  perform set_config('crm_test.role','counsellor',true);
+  begin
+    perform crm_schedule_followup_v1(gen_random_uuid(),lead_id,rev,first_time);
+    raise exception 'Unassigned counsellor scheduling accepted';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+rollback;
