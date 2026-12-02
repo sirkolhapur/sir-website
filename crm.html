@@ -449,7 +449,23 @@ document.addEventListener("click", async (e) => {
     finally { t.disabled = false; }
     return;
   }
-  if (t.dataset.pick) { const r = await sb.from("admissions").update({ assigned_to: S.me.staff_id }).eq("id", t.dataset.pick); if (r.error) return toast(r.error.message); toast("Enquiry is yours now"); return refreshAfter(t.dataset.pick); }
+  if (t.dataset.pick) {
+    if (t.disabled || !S.me?.staff_id) return;
+    const id = t.dataset.pick, staffId = S.me.staff_id;
+    t.disabled = true;
+    try {
+      const r = await sb.from("admissions").update({assigned_to:staffId}).eq("id",id).is("assigned_to",null).is("archived_at",null).in("status",["new","contacted","processing"]).select("id");
+      if (r.error) return toast("Claim failed: " + r.error.message);
+      if (!r.data?.length) {
+        toast("Enquiry already assigned or no longer available.");
+        if ($("drawer").dataset.id === id) $("drawer").classList.add("hide");
+        return await refreshAfter();
+      }
+      toast("Enquiry is yours now");
+      return await refreshAfter(id);
+    } catch (_) { toast("Assignment not confirmed. Refresh before retrying."); }
+    finally { t.disabled = false; }
+  }
   if (t.dataset.wa) { logActivity($("drawer").dataset.id, "whatsapp", t.dataset.wa, null, true); }
 });
 async function logActivity(id, kind, outcome, note, reopen) {
