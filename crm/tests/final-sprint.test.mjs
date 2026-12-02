@@ -54,3 +54,27 @@ test("GA4 payload rejects unsanctioned values and contains no identifiers from i
   assert.deepEqual(payload.events,[{name:"crm_feature_open",params:{feature:"reports"}}]);
   assert.notEqual(payload.client_id,analyticsPayload("reports").client_id);
 });
+
+import {createAiSensyProvider} from "../aisensy-provider.mjs";
+test("AiSensy maps approved campaign parameters and distinguishes acceptance from delivery",async()=>{
+  let outbound;
+  const adapter=createAiSensyProvider({apiKey:"synthetic",campaigns:{"welcome:en":{name:"test_campaign",paramCount:1}},
+    transport:async(url,request)=>{outbound={url,data:JSON.parse(request.body)};return new Response(null,{status:200});}});
+  const result=await adapter.sendTemplate({template_name:"welcome",language:"en",to:"919999999999",userName:"Synthetic",templateParams:["Synthetic"]});
+  assert.deepEqual(result,{accepted:true,messageId:null});
+  assert.equal(outbound.url,"https://backend.aisensy.com/campaign/t1/api/v2");
+  assert.equal(outbound.data.campaignName,"test_campaign");
+  assert.equal(outbound.data.destination,"+919999999999");
+  assert.deepEqual(outbound.data.templateParams,["Synthetic"]);
+});
+test("AiSensy rejects unmapped campaigns and missing parameters before sending",async()=>{
+  const adapter=createAiSensyProvider({apiKey:"synthetic",campaigns:{"welcome:en":{name:"test",paramCount:1}},transport:async()=>{assert.fail("Unexpected network request");}});
+  const job={template_name:"welcome",language:"en",to:"919999999999",userName:"Synthetic"};
+  await assert.rejects(adapter.sendTemplate(job),{retryable:false});
+  await assert.rejects(adapter.sendTemplate({...job,template_name:"unknown",templateParams:["x"]}),{retryable:false});
+});
+test("AiSensy ambiguous server failure does not request automatic retry",async()=>{
+  const job={template_name:"welcome",language:"en",to:"919999999999",userName:"Synthetic"};
+  const adapter=createAiSensyProvider({apiKey:"synthetic",campaigns:{"welcome:en":{name:"test",paramCount:0}},transport:async()=>new Response(null,{status:502})});
+  await assert.rejects(adapter.sendTemplate(job),error=>error.retryable===undefined);
+});
