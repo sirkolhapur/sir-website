@@ -52,4 +52,26 @@ begin
 end;
 $$;
 revoke all on function public.crm_sage_to_lead(uuid) from public,anon,authenticated;
+-- Registration deletion must never permanently delete CRM history.
+-- Retain the enquiry and detach the deleted registration on active records.
+-- Archived records remain immutable; their historical registration ID is retained.
+create or replace function public.crm_on_sage_registration()
+returns trigger language plpgsql security definer set search_path='' as $
+begin
+  begin
+    if tg_op = 'DELETE' then
+      update public.admissions
+        set sage_registration_id=null
+        where sage_registration_id=old.id and archived_at is null;
+    else
+      perform public.crm_sage_to_lead(new.id);
+    end if;
+  exception when others then
+    perform set_config('sir.crm_sync','off',true);
+    raise warning 'CRM sync failed for a SAGE registration: %', sqlerrm;
+  end;
+  return null;
+end;
+$;
+revoke all on function public.crm_on_sage_registration() from public,anon,authenticated;
 commit;
