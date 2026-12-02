@@ -167,9 +167,27 @@ $("logoutBtn").onclick = async () => { stopReminders(); await sb.auth.signOut();
 sb.auth.getSession().then(({ data }) => { if (data?.session) enter(); });
 
 // ------------------------------------------------------------- data
+async function loadActiveEnquiries() {
+  const rows = [], size = 500;
+  let cursor = null;
+  for (;;) {
+    let q = sb.from("admissions").select("*").is("archived_at",null).order("id",{ascending:true}).limit(size);
+    if (cursor) q = q.gt("id",cursor);
+    const r = await q;
+    if (r.error) return {error:r.error,data:null};
+    const batch = r.data || [];
+    if (!batch.length) break;
+    rows.push(...batch);
+    const next = batch[batch.length-1].id;
+    if (!next || next === cursor) return {error:{message:"Pagination did not advance"},data:null};
+    cursor = next;
+  }
+  rows.sort((a,b)=>String(b.created_at||"").localeCompare(String(a.created_at||"")) || String(a.id).localeCompare(String(b.id)));
+  return {data:rows,error:null};
+}
 async function load() {
   const [l, c] = await Promise.all([
-    sb.from("admissions").select("*").is("archived_at",null).order("created_at", { ascending: false }).limit(2000),
+    loadActiveEnquiries(),
     sb.rpc("crm_counsellors"),
   ]);
   if (l.error) toast("Could not load enquiries: " + l.error.message); else S.leads = l.data || [];   // keep the last list on a failed refresh
