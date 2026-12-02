@@ -187,7 +187,23 @@ main{max-width:1100px;padding:20px 24px 100px}
 .conversationPanel .profileActions{display:grid;grid-auto-columns:minmax(0,1fr);grid-auto-flow:column;gap:5px;margin:0;padding:8px;background:white;border-bottom:1px solid var(--line)}
 .conversationPanel .profileActions .btn{min-height:44px;padding-inline:3px;text-align:center;font-size:12px}
 .profileBody{min-height:0;flex:1;overflow:auto;overflow-anchor:none;padding:10px 12px}
-.profileTools summary{cursor:pointer;font-weight:650;padding:8px 0}
+.profileSummary{display:grid;gap:4px;padding:9px 14px;background:#fff;border-bottom:1px solid var(--line);font-size:12px}
+.profileSummaryRow{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.profileSummaryRow>span:last-child{text-align:right;overflow-wrap:anywhere}
+.profileSummaryRow>span:first-child:not(.pill){color:var(--muted)}
+.conversationPanel .profileActions{background:var(--navy);border:0;padding:4px 10px 8px}
+.conversationPanel .profileActions .btn{display:grid;justify-items:center;align-content:center;gap:3px;background:transparent;border:0;color:#fff;box-shadow:none}
+.conversationPanel .profileActions .btn svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.conversationPanel .profileActions .btn:first-child{color:#f4c456}
+.profileActionDialog{position:fixed;inset:0 0 0 auto;margin:0;width:min(480px,100%);max-width:100%;height:100%;max-height:100%;border:0;background:#f7f5ef;color:var(--navy);padding:16px;overflow:auto;box-shadow:0 0 30px #0003;box-sizing:border-box}
+.profileActionDialog::backdrop{background:#071b3a66}
+.profileActionHeading{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px}
+.profileActionHeading h3{margin:0}
+.profileActionDialog [hidden]{display:none!important}
+.profileActionDialog .card{margin:10px 0}
+.profileActionDialog .btn{min-height:44px}
+@media(max-width:700px){.profileActionDialog{inset:auto 0 0;margin:0;width:100%;height:auto;max-height:85dvh;border-radius:18px 18px 0 0;padding-bottom:calc(16px + env(safe-area-inset-bottom))}}
+
 .conversationHistory{padding:6px 0}
 .conversationHistory .timeline{padding:0;background:transparent}
 .conversationHistory .ev{overflow-wrap:anywhere}
@@ -1028,22 +1044,32 @@ async function openLead(id) {
     ["Scholarship test", `${who}, ${l.student_name} can appear for the SAGE Talent Hunt scholarship test at SIR Kolhapur. Shall I share the registration details?`],
   ];
   d.innerHTML = `<div class="panel conversationPanel"><div class="dhead"><span class="avatar" aria-hidden="true">${esc((l.student_name||"?").trim().slice(0,1).toUpperCase())}</span><div><h2>${esc(l.student_name)}</h2><small>${esc([l.parent_name && "Parent: " + l.parent_name, l.student_class, l.school_name].filter(Boolean).join(" · "))}</small></div><button class="btn sm x" data-close="1">← Back</button></div>
-    <div class="profileActions">${l.phone ? `<a class="btn gold" href="tel:${esc(l.phone)}">Call</a><a class="btn green" href="https://wa.me/${esc(p)}" target="_blank" rel="noopener" data-wa="opened chat">WhatsApp</a>` : ""}<button class="btn" data-profile-section="callForm">Follow-up</button><button class="btn" data-profile-section="editForm">Details</button></div>
-    <div class="profileBody" id="profileBody">
-    <details class="profileTools"><summary>Student information and actions</summary>
+    <div class="profileActions"><button type="button" class="btn" data-profile-section="call" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 17v3a2 2 0 0 1-2 2C10 21 3 14 2 4a2 2 0 0 1 2-2h3l2 6-3 2a14 14 0 0 0 8 8l2-3z"/></svg><span>Call</span></button><button type="button" class="btn" data-profile-section="whatsapp" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11a9 9 0 0 1-13 8L3 21l1-5a9 9 0 1 1 17-5Z"/><path d="M8 8c1 4 3 6 7 7"/></svg><span>WhatsApp</span></button><button type="button" class="btn" data-profile-section="followup" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18m-9 3v4l3 1"/></svg><span>Follow-up</span></button><button type="button" class="btn" data-profile-section="details" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></svg><span>Details</span></button></div>
+    <div class="profileSummary">
+      <div class="profileSummaryRow"><span class="pill ${esc(l.status)}">${esc(STAGE[l.status] || l.status)}</span><span>${esc(l.priority || "normal")} priority</span></div>
+      <div class="profileSummaryRow"><span>Lead source</span><span>${esc(SOURCE[l.source] || l.source || "—")}</span></div>
+      <div class="profileSummaryRow"><span>Last interest</span><span>${esc(INT[l.interest] || l.interest || "Not recorded")}</span></div>
+      <div class="profileSummaryRow"><span>Next follow-up</span><span>${l.next_follow_up_at ? fmt(l.next_follow_up_at) : "Not scheduled"}</span></div>
+    </div>
+    <dialog class="profileActionDialog" id="profileActionDialog" aria-labelledby="profileActionTitle"><div class="profileActionHeading"><h3 id="profileActionTitle">Actions</h3><button type="button" class="btn sm" data-profile-section="dismiss">Close</button></div>
+    <div id="profileDetails" hidden>
     <div class="facts"><span class="pill ${esc(l.status)}">${esc(STAGE[l.status])}</span><span>📞 ${esc(l.phone || "—")}</span>${l.email ? `<span>✉ ${esc(l.email)}</span>` : ""}<span>Source: ${esc(SOURCE[l.source] || l.source)}</span><span>Received ${fmt(l.created_at)}</span>${l.course_interest ? `<span>Course: ${esc(l.course_interest)}</span>` : ""}<span>Next follow-up: ${fmt(l.next_follow_up_at)}</span>${isLead() ? `<span>Counsellor: ${esc(nameOf(l.assigned_to))}</span>` : ""}</div>
     ${l.message ? `<div class="card" style="padding:12px"><small style="color:var(--muted)">Enquiry message</small><p>${esc(l.message)}</p></div>` : ""}
-    <form class="card" id="callForm"><h3>After the call — save what happened</h3><div class="ask">How did the call go?</div><div class="outcomes">${OUTCOMES.map(([v, t]) => `<button type="button" data-outcome="${v}" aria-pressed="false">${t}</button>`).join("")}</div>
+    </div><div id="profileCall" hidden>
+    ${l.phone ? `<a class="btn gold" href="tel:${esc(l.phone)}">Dial ${esc(l.phone)}</a>` : "<p>No phone number.</p>"}
+    <form class="card" id="callForm"><h3>Log conversation</h3><div class="ask">How did the call go?</div><div class="outcomes">${OUTCOMES.map(([v, t]) => `<button type="button" data-outcome="${v}" aria-pressed="false">${t}</button>`).join("")}</div>
       ${S.hasInterest ? `<div class="ask">Is the student interested?</div><div class="outcomes">${INTEREST.map(([v, t]) => `<button type="button" data-interest="${v}" aria-pressed="false">${t}</button>`).join("")}</div>` : ""}
       <label>Note — what was discussed<textarea name="note" maxlength="2000" placeholder="What they said, doubts, fees, timing…"></textarea></label>
       ${canUseVoice()?'<button type="button" class="btn sm" data-voice="1">Dictate note</button>':""}
       <label style="margin-top:8px">Next contact date and time<input name="next" type="datetime-local" value="${l.next_follow_up_at && new Date(l.next_follow_up_at) > new Date() ? toLocal(l.next_follow_up_at) : ""}"></label>
       <div class="quick"><button type="button" data-in="2h">Today (+2 hours)</button><button type="button" data-in="tom">Tomorrow 10 am</button><button type="button" data-in="3d">In 3 days</button><button type="button" data-in="7d">In a week</button><button type="button" data-in="none">No follow-up</button></div>
       <button class="btn gold" type="submit" style="margin-top:8px">Save conversation</button></form>
+    </div><div id="profileWhatsApp" hidden>
+    ${p ? `<a class="btn green" href="https://wa.me/${esc(p)}" target="_blank" rel="noopener" data-wa="opened chat">Open WhatsApp</a>` : ""}
     <div class="card"><h3>WhatsApp</h3>${p ? `<div class="wa">${T.map(([t, m]) => `<a target="_blank" rel="noopener" href="https://wa.me/${esc(p)}?text=${hi(m)}" data-wa="${esc(t)}">${esc(t)} ↗</a>`).join("")}</div>` : '<div class="empty">No phone number.</div>'}</div>
     <section class="card"><h3>WhatsApp Communication</h3>
       <button class="btn sm" data-communication="${esc(l.id)}">Open messages</button><div id="studentMessages" role="status"></div></section>
-    <div id="studentJourney">${journeyMarkup(l)}</div>
+    </div><div id="profileMoreDetails" hidden><div id="studentJourney">${journeyMarkup(l)}</div>
     <form class="card" id="editForm"><h3>Stage & details</h3><div class="grid2">
       <label>Stage<select name="status">${STAGES.filter(([value]) => isLead() || value !== "approved" || value === l.status).map(([v, t]) => `<option value="${v}"${v === l.status ? " selected" : ""}>${t}</option>`).join("")}</select></label>
       <label>Priority<select name="priority">${[["hot", "Hot"], ["warm", "Warm"], ["normal", "Normal"], ["cold", "Cold"]].map(([v, t]) => `<option value="${v}"${v === l.priority ? " selected" : ""}>${t}</option>`).join("")}</select></label>
@@ -1054,7 +1080,8 @@ async function openLead(id) {
       ${isLead() ? `<label>Counsellor<select name="assigned_to"><option value="">Unassigned</option>${S.counsellors.map((c) => `<option value="${esc(c.id)}"${c.id === l.assigned_to ? " selected" : ""}>${esc(c.full_name)} (${c.open_leads} open)</option>`).join("")}</select></label>` : ""}
       </div>
       <button class="btn gold" type="submit" style="margin-top:10px">Save</button></form>
-    ${S.me.role === "admin" ? `<button class="btn sm danger" data-archive="${esc(l.id)}" ${l.status === "approved" ? "disabled" : ""}>Archive enquiry</button>` : ""}</details>
+    ${S.me.role === "admin" ? `<button class="btn sm danger" data-archive="${esc(l.id)}" ${l.status === "approved" ? "disabled" : ""}>Archive enquiry</button>` : ""}</div></dialog>
+    <div class="profileBody" id="profileBody">
     <section class="conversationHistory" aria-label="Conversation history">
       <button type="button" class="btn sm hide" id="historyMore">Load older activity</button>
       <p id="historyStatus" role="status"></p><div class="timeline" id="historyList"></div>
@@ -1298,11 +1325,18 @@ document.addEventListener("click", async (e) => {
   }
   if (t.dataset.open) return openLead(t.dataset.open);
   if (t.dataset.profileSection) {
-    const section = $(t.dataset.profileSection);
-    if (section) {
-      section.closest("details").open = true;
-      section.scrollIntoView({block:"start"});
-    }
+    const action=t.dataset.profileSection, dialog=$("profileActionDialog");
+    if(!dialog) return;
+    if(action==="dismiss"){dialog.close();return;}
+    const titles={call:"Call",whatsapp:"WhatsApp",followup:"Follow-up",details:"Student details"};
+    if(!titles[action]) return;
+    $("profileActionTitle").textContent=titles[action];
+    $("profileCall").hidden=action!=="call" && action!=="followup";
+    $("profileWhatsApp").hidden=action!=="whatsapp";
+    $("profileDetails").hidden=$("profileMoreDetails").hidden=action!=="details";
+    if(!dialog.open) dialog.showModal();
+    dialog.scrollTop=0;
+    if(action==="followup") $("callForm").elements.next.focus();
     return;
   }
   if (t.dataset.close) return closeLead();
@@ -1606,7 +1640,7 @@ document.addEventListener("change", (e) => {
   if(e.target.form?.id==="callForm") saveCallDraft(e.target.form);
   if(e.target.form?.matches(".taskComplete")) draftStore.set("task:"+e.target.form.dataset.taskId,{next:e.target.value});
   const k = e.target.dataset?.f; if (k && k !== "q") { S.f[k] = e.target.value; loadDirectory(true); } });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeLead(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("profileActionDialog")?.open) closeLead(); });
 </script>
 </body>
 </html>
