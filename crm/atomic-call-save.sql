@@ -11,14 +11,15 @@ begin
  if not found then raise exception 'Lead unavailable' using errcode='42501'; end if;
  select id into v_id from public.admission_activities where actor_user_id=v_actor and crm_request_id=p_request_id and admission_id=p_admission_id and kind='call';
  if found then return v_id; end if;
+ if v_lead.archived_at is not null or v_lead.status not in ('new','contacted','processing') then raise exception 'Lead is archived or finalized' using errcode='22023'; end if;
  if v_role='counsellor' and (v_staff is null or (v_lead.assigned_to is not null and v_lead.assigned_to<>v_staff)) then raise exception 'Lead unavailable' using errcode='42501'; end if;
  insert into public.admission_activities(admission_id,actor_user_id,kind,outcome,note,interest,crm_request_id)
  values(p_admission_id,v_actor,'call',p_outcome,nullif(btrim(p_note),''),p_interest,p_request_id) returning id into v_id;
  update public.admissions set
  assigned_to=case when v_role='counsellor' and assigned_to is null then v_staff else assigned_to end,
- next_follow_up_at=case when p_lost or p_outcome='not_interested' then null else p_next end,
+ next_follow_up_at=case when p_lost or p_outcome in ('not_interested','wrong_number') then null else p_next end,
  status=case when p_outcome='wrong_number' then 'closed'::public.admission_status when p_lost or p_outcome='not_interested' then 'rejected'::public.admission_status else status end,
- lost_reason=case when p_lost or p_outcome='not_interested' then 'Not serious / just enquiry' else lost_reason end
+ lost_reason=case when p_outcome='wrong_number' then null when p_lost or p_outcome='not_interested' then 'Not serious / just enquiry' else lost_reason end
  where id=p_admission_id;
  if not found then raise exception 'Follow-up update denied' using errcode='42501'; end if;
  return v_id;
