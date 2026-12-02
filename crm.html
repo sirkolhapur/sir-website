@@ -452,24 +452,30 @@ document.addEventListener("submit", async (e) => {
   }
   if (f.id === "callForm") {
     e.preventDefault();
+    if (f.dataset.saving) return;
     if (!f.dataset.outcome) return toast("Choose how the call went.");
     const talked = ["connected", "call_back"].includes(f.dataset.outcome), interest = f.dataset.interest || "";
     if (S.hasInterest && f.dataset.outcome === "connected" && !interest) return toast("Choose whether the student is interested.");
     let lost = f.dataset.outcome === "not_interested";
     if (interest === "not_interested") lost = confirm("Not interested: move this enquiry to Lost?\n\nOK = Lost.  Cancel = keep it open.");
     if (talked && !lost && !f.next.value && !confirm("No next contact date is set. Save anyway?")) return;
-    const uid = (await sb.auth.getUser()).data.user.id;
-    const entry = { admission_id: id, kind: "call", outcome: f.dataset.outcome, note: f.note.value.trim() || null, actor_user_id: uid };
-    if (interest) entry.interest = interest;
-    const a = await sb.from("admission_activities").insert(entry);
-    if (a.error) return toast(a.error.message);
-    const patch = { next_follow_up_at: f.next.value ? new Date(f.next.value).toISOString() : null };
-    if (S.me.role === "counsellor" && !S.leads.find((x) => x.id === id)?.assigned_to) patch.assigned_to = S.me.staff_id;   // working on it = taking it
-    if (lost) Object.assign(patch, { status: "rejected", lost_reason: "Not serious / just enquiry", next_follow_up_at: null });
-    if (f.dataset.outcome === "wrong_number") Object.assign(patch, { status: "closed" });
-    const r = await sb.from("admissions").update(patch).eq("id", id);
-    if (r.error) return toast(r.error.message);
-    toast("Call saved"); return refreshAfter(id);
+    if (!id || f.dataset.saving) return;
+    const payload = {p_admission_id:id,p_outcome:f.dataset.outcome,p_note:f.note.value.trim() || null,p_interest:interest || null,p_next:f.next.value ? new Date(f.next.value).toISOString() : null,p_lost:lost};
+    const signature = JSON.stringify(payload);
+    if (f.dataset.requestSignature !== signature) {
+      f.dataset.requestId = crypto.randomUUID();
+      f.dataset.requestSignature = signature;
+    }
+    f.dataset.saving = "1";
+    const button = f.querySelector("button[type=submit]"); button.disabled = true;
+    try {
+      const r = await sb.rpc("crm_save_call_v1",{...payload,p_request_id:f.dataset.requestId});
+      if (r.error) return toast("Call not confirmed: " + r.error.message);
+      toast("Call and follow-up saved"); await refreshAfter(id);
+    } catch (_) { toast("Save not confirmed. Retry without changing the form to avoid duplicates."); }
+    finally { delete f.dataset.saving; button.disabled = false; }
+    return;
+
   }
   if (f.id === "editForm") {
     e.preventDefault();
