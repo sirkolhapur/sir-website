@@ -1670,7 +1670,7 @@ document.addEventListener("change", (e) => {
   if(e.target.form?.id==="callForm") saveCallDraft(e.target.form);
   if(e.target.form?.matches(".taskComplete")) draftStore.set("task:"+e.target.form.dataset.taskId,{next:e.target.value});
   const k = e.target.dataset?.f; if (k && k !== "q") { S.f[k] = e.target.value; loadDirectory(true); } });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("profileActionDialog")?.open) closeLead(); });
+document.addEventListener("keydown", (e) => { if (e.key !== "Escape") return; const dialog=$("profileActionDialog"); if(dialog?.open){e.preventDefault();dialog.close();return;} closeLead(); });
 </script>
 </body>
 </html>
