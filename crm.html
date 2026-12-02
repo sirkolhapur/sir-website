@@ -168,6 +168,36 @@ main{max-width:1100px;padding:20px 24px 100px}
 #noteForm{background:#fff;border-radius:16px;box-shadow:0 -3px 15px #071b3a12;padding:10px;bottom:0}#noteForm textarea{border-radius:18px}
 #toast{bottom:calc(78px + env(safe-area-inset-bottom))}
 @media(max-width:860px){main{padding:14px 12px 92px}.kpis{grid-template-columns:repeat(3,minmax(0,1fr));padding:10px}.kpi{padding:8px}.kpi:nth-child(3){border-right:0}.kpi b{font-size:20px}.tabs{padding:5px 4px calc(5px + env(safe-area-inset-bottom))}.lead{grid-template-columns:minmax(0,1fr) auto;gap:7px}.leadIdentity{grid-column:1/-1}.lead .mid{font-size:12px;padding-left:54px}.lead .mid:nth-child(3){padding-left:0;text-align:right}.lead .acts{grid-column:1/-1;justify-content:flex-end}.appQuick{grid-template-columns:repeat(3,minmax(0,1fr))}.dhead{top:-16px}#drawer .panel{max-width:none;padding:16px}}
+
+.homeList{background:white;border:1px solid var(--line);border-radius:16px;margin-bottom:16px;overflow:hidden}
+.homeList h3,.homeList .empty,.homeList p{padding:12px;margin:0}
+.homeList h3{background:#faf9f5;font-size:13px}
+.homeLead{display:flex;align-items:center;gap:6px;padding:9px 10px;border-top:1px solid var(--line)}
+.homeLeadOpen{display:flex;align-items:center;gap:8px;flex:1;min-width:0;text-align:left;background:none;border:0;color:var(--navy);padding:0;min-height:44px;cursor:pointer;font:inherit}
+.homeLeadText{display:grid;flex:1;min-width:0;gap:3px}
+.homeLeadText b,.homeLeadText small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.homeLeadText small,.homeLeadMeta{color:var(--muted)}
+.homeLeadMeta{display:grid;justify-items:end;gap:4px;font-size:11px;max-width:88px;text-align:right}
+.homeLeadActions{display:flex;gap:4px}
+.homeLeadActions .btn{min-height:44px;padding-inline:7px}
+#homeSearch{align-items:end}
+#drawer .conversationPanel{display:flex;flex-direction:column;overflow:hidden;padding:0}
+.conversationPanel .dhead{position:static;margin:0;padding:12px 14px}
+.conversationPanel .dhead h2{overflow-wrap:anywhere}
+.conversationPanel .profileActions{display:grid;grid-auto-columns:minmax(0,1fr);grid-auto-flow:column;gap:5px;margin:0;padding:8px;background:white;border-bottom:1px solid var(--line)}
+.conversationPanel .profileActions .btn{min-height:44px;padding-inline:3px;text-align:center;font-size:12px}
+.profileBody{min-height:0;flex:1;overflow:auto;overflow-anchor:none;padding:10px 12px}
+.profileTools summary{cursor:pointer;font-weight:650;padding:8px 0}
+.conversationHistory{padding:6px 0}
+.conversationHistory .timeline{padding:0;background:transparent}
+.conversationHistory .ev{overflow-wrap:anywhere}
+#historyMore{display:block;margin:0 auto 8px}
+#historyMore.hide,#historyStatus:empty{display:none}
+#historyStatus{margin:6px 0;color:var(--muted);text-align:center}
+.conversationPanel #noteForm{position:static;border-radius:0;margin:0;border-width:1px 0 0;padding:8px 12px calc(8px + env(safe-area-inset-bottom))}
+.conversationPanel #noteForm textarea{display:block;min-height:44px;margin:0;resize:vertical;max-height:24dvh;font-size:16px}
+.conversationPanel #noteForm button{min-height:44px}
+@media(max-width:480px){.homeLeadOpen .avatar{flex-basis:36px;height:36px}.homeLeadMeta{max-width:65px}.conversationPanel .dhead .avatar{display:none}}
 </style>
 </head>
 <body>
@@ -456,11 +486,23 @@ function row(l) {
     <div class="mid"><small>Follow-up</small>${fu}${isLead() ? `<small>${esc(nameOf(l.assigned_to))}</small>` : ""}</div>
     <div class="acts">${l.phone ? `<a class="btn sm" href="tel:${esc(l.phone)}" data-stop="1">Call</a><a class="btn sm green" target="_blank" rel="noopener" href="https://wa.me/${esc(phone91(l.phone))}" data-stop="1">WA</a>` : ""}</div></div>`;
 }
+function homeLeadRow(l) {
+  const status = l.crm_held_at ? "On hold" : STAGE[l.status] || l.status;
+  const preview = l.preview ? l.preview.note || evTitle(l.preview) : [l.course_interest, SOURCE[l.source]].filter(Boolean).join(" · ");
+  return `<article class="homeLead">
+    <button type="button" class="homeLeadOpen" data-open="${esc(l.id)}">
+      <span class="avatar" aria-hidden="true">${esc(Array.from((l.student_name || "").trim())[0]?.toUpperCase() || "?")}</span>
+      <span class="homeLeadText"><b>${esc(l.student_name)}</b>${preview ? `<small>${esc(preview)}</small>` : ""}</span>
+      <span class="homeLeadMeta">${l.next_follow_up_at ? `<span class="${overdue(l) ? "over" : ""}">${fmt(l.next_follow_up_at)}</span>` : ""}<span class="pill ${esc(l.status)}">${esc(status)}</span></span>
+    </button>
+    ${l.phone ? `<div class="homeLeadActions"><a class="btn sm" href="tel:${esc(l.phone)}" aria-label="Call ${esc(l.student_name)}">Call</a><a class="btn sm green" href="https://wa.me/${esc(phone91(l.phone))}" target="_blank" rel="noopener" data-stop="1" data-lead-id="${esc(l.id)}" aria-label="WhatsApp ${esc(l.student_name)}">WA</a></div>` : ""}
+  </article>`;
+}
 function vToday() {
   const actions=[["add","New lead"],["board","Pipeline"],["script","Call script"],["inbox","WhatsApp"]];
   if(S.me.role==="counsellor") actions.push(["claim","Claim next"]);
   if(S.me.role==="admin") actions.push(["archive","Archived"]);
-  return `<div class="homeIntro"><h2>Hello, ${esc(S.me.full_name)}</h2><p>Your admission workspace</p></div><form id="homeSearch"><label>Find a student<input name="query" placeholder="Student, parent, mobile or school"></label><button type="submit" class="btn">Search</button></form>
+  return `<div class="homeIntro"><h2>Hello, ${esc(S.me.full_name)}</h2></div><form id="homeSearch"><label>Find a student<input name="query" placeholder="Student, parent, mobile or school"></label><button type="submit" class="btn">Search</button></form>
     <div class="appQuick">${actions.map(([id,label])=>`<button type="button" ${id==="claim"?'data-claim-next="1"':`data-tab="${id}"`}><span class="actionIcon">${appIcon(id)}</span>${label}</button>`).join("")}</div>`+renderHomeSections(homeSections);
 }
 const taskBuckets = [["overdue","Overdue"],["today","Due Today"],["upcoming","Upcoming"],["completed","Completed Today"]];
@@ -512,8 +554,8 @@ function renderHomeSections(sections) {
     const page = homePages.get(key) || 0;
     if (!result) return "";
     const content = result.error ? '<p role="alert">Could not load this list. Use Retry above.</p>' :
-      result.data.map(row).join("") || '<div class="empty">No enquiries on this page.</div>';
-    return `<div class="card"><h3>${label}</h3>${content}${result.error ? "" : pageControls(key,page,result.count,"home")}</div>`;
+      result.data.map(homeLeadRow).join("") || '<div class="empty">No enquiries on this page.</div>';
+    return `<section class="homeList"><h3>${label}</h3>${content}${result.error ? "" : pageControls(key,page,result.count,"home")}</section>`;
   }).join("");
 }
 const directory = {rows:[],page:0,total:0,loading:false,error:"",seq:0};
@@ -899,25 +941,34 @@ async function loadHistory(id, request, cursor = null, saved = null) {
     if (error) throw error;
     const rows = saved && !data.some((activity) => activity.id === saved.id) ? [saved, ...data] : data;
     const page = rows.slice(0, 40);
-    if (!cursor) {
-      list.replaceChildren();
-      delete list.dataset.day;
-    }
-    page.forEach((activity) => {
-      const day = istDay(new Date(activity.created_at));
-      if (list.dataset.day !== day) {
-        list.insertAdjacentHTML("beforeend", `<h4 class="historyDay">${esc(day)}</h4>`);
-        list.dataset.day = day;
+    const body = $("profileBody");
+    const previousHeight = body.scrollHeight;
+    const previousTop = body.scrollTop;
+    if (!cursor) list.replaceChildren();
+    const nextCursor = page.at(-1);
+    let day = "";
+    let markup = "";
+    for (const activity of page.reverse()) {
+      const activityDay = istDay(new Date(activity.created_at));
+      if (activityDay !== day) {
+        day = activityDay;
+        markup += `<h4 class="historyDay" data-day="${esc(day)}">${esc(day)}</h4>`;
       }
-      list.insertAdjacentHTML("beforeend", activityMarkup(activity));
-    });
+      markup += activityMarkup(activity);
+    }
+    if (day && list.firstElementChild?.dataset.day === day) list.firstElementChild.remove();
+    list.insertAdjacentHTML("afterbegin", markup);
     status.textContent = list.childElementCount ? "" : "No activity yet.";
     more.textContent = "Load older activity";
     more.classList.toggle("hide", rows.length <= 40);
-    more.onclick = () => loadHistory(id, request, page.at(-1));
+    more.onclick = () => loadHistory(id, request, nextCursor);
+    body.scrollTop = cursor ? previousTop + body.scrollHeight - previousHeight : body.scrollHeight;
   } catch {
     if (request !== drawerRequest) return;
-    if (saved) list.insertAdjacentHTML("afterbegin", activityMarkup(saved));
+    if (saved) {
+      list.insertAdjacentHTML("beforeend", activityMarkup(saved));
+      $("profileBody").scrollTop = $("profileBody").scrollHeight;
+    }
     status.textContent = "Could not load conversation history.";
     more.textContent = "Retry";
     more.classList.remove("hide");
@@ -958,12 +1009,12 @@ async function openLead(id) {
     ["Follow-up", `${who}, just following up on ${l.student_name}'s admission enquiry at SIR Kolhapur. Do you have any questions I can help with?`],
     ["Scholarship test", `${who}, ${l.student_name} can appear for the SAGE Talent Hunt scholarship test at SIR Kolhapur. Shall I share the registration details?`],
   ];
-  d.innerHTML = `<div class="panel"><div class="dhead"><span class="avatar" aria-hidden="true">${esc((l.student_name||"?").trim().slice(0,1).toUpperCase())}</span><div><h2>${esc(l.student_name)}</h2><small>${esc([l.parent_name && "Parent: " + l.parent_name, l.student_class, l.school_name].filter(Boolean).join(" · "))}</small></div><button class="btn sm x" data-close="1">← Back</button></div>
+  d.innerHTML = `<div class="panel conversationPanel"><div class="dhead"><span class="avatar" aria-hidden="true">${esc((l.student_name||"?").trim().slice(0,1).toUpperCase())}</span><div><h2>${esc(l.student_name)}</h2><small>${esc([l.parent_name && "Parent: " + l.parent_name, l.student_class, l.school_name].filter(Boolean).join(" · "))}</small></div><button class="btn sm x" data-close="1">← Back</button></div>
+    <div class="profileActions">${l.phone ? `<a class="btn gold" href="tel:${esc(l.phone)}">Call</a><a class="btn green" href="https://wa.me/${esc(p)}" target="_blank" rel="noopener" data-wa="opened chat">WhatsApp</a>` : ""}<button class="btn" data-profile-section="callForm">Follow-up</button><button class="btn" data-profile-section="editForm">Details</button></div>
+    <div class="profileBody" id="profileBody">
+    <details class="profileTools"><summary>Student information and actions</summary>
     <div class="facts"><span class="pill ${esc(l.status)}">${esc(STAGE[l.status])}</span><span>📞 ${esc(l.phone || "—")}</span>${l.email ? `<span>✉ ${esc(l.email)}</span>` : ""}<span>Source: ${esc(SOURCE[l.source] || l.source)}</span><span>Received ${fmt(l.created_at)}</span>${l.course_interest ? `<span>Course: ${esc(l.course_interest)}</span>` : ""}<span>Next follow-up: ${fmt(l.next_follow_up_at)}</span>${isLead() ? `<span>Counsellor: ${esc(nameOf(l.assigned_to))}</span>` : ""}</div>
     ${l.message ? `<div class="card" style="padding:12px"><small style="color:var(--muted)">Enquiry message</small><p>${esc(l.message)}</p></div>` : ""}
-    <div class="profileActions">${l.phone ? `<a class="btn gold" href="tel:${esc(l.phone)}">Call</a><a class="btn green" href="https://wa.me/${esc(p)}" target="_blank" rel="noopener" data-wa="opened chat">WhatsApp</a>` : ""}<button class="btn" data-profile-section="callForm">Follow-up</button><button class="btn" data-profile-section="editForm">Details</button></div>
-    <div class="card"><h3>Conversation history</h3><div class="timeline" id="historyList"></div><p id="historyStatus" role="status"></p><button type="button" class="btn sm hide" id="historyMore">Load older activity</button></div>
-    <form class="card" id="noteForm"><label>Internal note<textarea name="note" required maxlength="2000" placeholder="What did the student or parent say?">${esc(noteDrafts.get(id)?.text || "")}</textarea></label><button class="btn gold" type="submit">Save note</button></form>
     <form class="card" id="callForm"><h3>After the call — save what happened</h3><div class="ask">How did the call go?</div><div class="outcomes">${OUTCOMES.map(([v, t]) => `<button type="button" data-outcome="${v}" aria-pressed="false">${t}</button>`).join("")}</div>
       ${S.hasInterest ? `<div class="ask">Is the student interested?</div><div class="outcomes">${INTEREST.map(([v, t]) => `<button type="button" data-interest="${v}" aria-pressed="false">${t}</button>`).join("")}</div>` : ""}
       <label>Note — what was discussed<textarea name="note" maxlength="2000" placeholder="What they said, doubts, fees, timing…"></textarea></label>
@@ -985,7 +1036,13 @@ async function openLead(id) {
       ${isLead() ? `<label>Counsellor<select name="assigned_to"><option value="">Unassigned</option>${S.counsellors.map((c) => `<option value="${esc(c.id)}"${c.id === l.assigned_to ? " selected" : ""}>${esc(c.full_name)} (${c.open_leads} open)</option>`).join("")}</select></label>` : ""}
       </div>
       <button class="btn gold" type="submit" style="margin-top:10px">Save</button></form>
-    ${S.me.role === "admin" ? `<button class="btn sm danger" data-archive="${esc(l.id)}" ${l.status === "approved" ? "disabled" : ""}>Archive enquiry</button>` : ""}</div>`;
+    ${S.me.role === "admin" ? `<button class="btn sm danger" data-archive="${esc(l.id)}" ${l.status === "approved" ? "disabled" : ""}>Archive enquiry</button>` : ""}</details>
+    <section class="conversationHistory" aria-label="Conversation history">
+      <button type="button" class="btn sm hide" id="historyMore">Load older activity</button>
+      <p id="historyStatus" role="status"></p><div class="timeline" id="historyList"></div>
+    </section></div>
+    <form class="card" id="noteForm"><label><textarea aria-label="Internal note" rows="1" name="note" required maxlength="2000" placeholder="Add an internal note">${esc(noteDrafts.get(id)?.text || "")}</textarea></label><button class="btn gold" type="submit">Save note</button></form>
+</div>`;
   d.dataset.id = id;
   d.dataset.revision = l.updated_at || "";
   restoreCallDraft(id);
@@ -1133,7 +1190,7 @@ $("remindBtn").onclick = async () => {
 
 // ------------------------------------------------------------ events
 document.addEventListener("click", async (e) => {
-  if (e.target.closest("[data-stop]")) { const a = e.target.closest("[data-stop]"); if (a.textContent === "WA") logActivity(a.closest("[data-open]").dataset.open, "whatsapp", "opened chat", null, false); return; }
+  if (e.target.closest("[data-stop]")) { const a = e.target.closest("[data-stop]"); if (a.textContent === "WA") logActivity(a.dataset.leadId || a.closest("[data-open]").dataset.open, "whatsapp", "opened chat", null, false); return; }
   const t = e.target.closest("[data-tab],[data-go],[data-open],[data-close],[data-outcome],[data-in],[data-voice],[data-claim-next],[data-wa],[data-interest],[data-archive],[data-restore],[data-profile-section],[data-board-page],[data-board-retry],[data-home-page],[data-task-page],[data-hold],[data-enrol],[data-communication],[data-resolve],[data-media],[data-consent],[data-campaign],[data-export-report],[data-archive-page],[data-bulk],[data-report-dimension],[data-directory]");
   if (!t) { if (e.target.id === "drawer") closeLead(); return; }
   if (t.dataset.bulk && !t.disabled && isLead()) {
@@ -1222,7 +1279,14 @@ document.addEventListener("click", async (e) => {
     return;
   }
   if (t.dataset.open) return openLead(t.dataset.open);
-  if (t.dataset.profileSection) return $(t.dataset.profileSection)?.scrollIntoView({block:"start"});
+  if (t.dataset.profileSection) {
+    const section = $(t.dataset.profileSection);
+    if (section) {
+      section.closest("details").open = true;
+      section.scrollIntoView({block:"start"});
+    }
+    return;
+  }
   if (t.dataset.close) return closeLead();
   if (t.dataset.outcome) { document.querySelectorAll("[data-outcome]").forEach((b) => {b.classList.toggle("on", b === t); b.setAttribute("aria-pressed",String(b===t));}); const f = $("callForm"); f.dataset.outcome = t.dataset.outcome;
     const def = { not_answered: "2h", switched_off: "2h", call_back: "tom", connected: "3d", wrong_number: "none", not_interested: "none" }[t.dataset.outcome]; f.next.value = quickTime(def); saveCallDraft(f); return; }
