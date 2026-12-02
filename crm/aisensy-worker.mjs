@@ -12,13 +12,18 @@ export function prepareAiSensyJob(job,campaigns) {
   }
   return {...job,userName:job.student_name,templateParams:campaign.fields.map(field=>fields[field])};
 }
-export async function runAiSensyQueue({rpc,provider,campaigns}) {
+export async function runAiSensyQueue({rpc,provider,campaigns,now=Date.now}) {
   const jobs=await rpc("crm_lease_aisensy_messages",{});
   for(const job of jobs) {
     let outcome="unknown";
     try {
-      const receipt=await provider.sendTemplate(prepareAiSensyJob(job,campaigns));
-      if(receipt?.accepted===true) outcome="accepted";
+      if(job.template_name==="sir_sage_scholarship_invite" && now()>=Date.parse("2026-12-20T11:00:00+05:30")){
+        // Terminal failure: no transport call, no automatic retry.
+        outcome="failed";
+      } else {
+        const receipt=await provider.sendTemplate(prepareAiSensyJob(job,campaigns));
+        if(receipt?.accepted===true) outcome="accepted";
+      }
     } catch(error) {
       if(error instanceof Error && typeof error.retryable==="boolean") outcome=error.retryable?"retry":"failed";
     }
