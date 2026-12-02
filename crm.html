@@ -503,11 +503,20 @@ document.addEventListener("submit", async (e) => {
       student_class: fd.get("student_class") || null, course_interest: fd.get("course_interest") || null, school_name: fd.get("school_name") || null, source: fd.get("source"),
       priority: fd.get("priority"), message: fd.get("message") || null, next_follow_up_at: fd.get("next_follow_up_at") ? new Date(fd.get("next_follow_up_at")).toISOString() : null };
     if (isLead() && fd.get("assigned_to")) row.assigned_to = fd.get("assigned_to");
-    const dup = S.leads.find((l) => String(l.phone || "").replace(/\D/g, "").slice(-10) === row.phone.replace(/\D/g, "").slice(-10));
-    if (dup && !confirm(`An enquiry with this phone already exists (${dup.student_name}, ${STAGE[dup.status]}). Add another anyway?`)) return;
-    const r = await sb.from("admissions").insert(row);
-    if (r.error) { $("addErr").textContent = r.error.message; return; }
-    toast("Enquiry added"); S.tab = "today"; return refreshAfter();
+    if (f.dataset.saving) return;
+    f.dataset.saving = "1";
+    const button = f.querySelector("button[type=submit]"); if (button) button.disabled = true;
+    try {
+      const matches = await sb.rpc("crm_find_phone_matches_v1",{p_phone:row.phone});
+      if (matches.error) { $("addErr").textContent = "Duplicate check failed: " + matches.error.message; return; }
+      const list = matches.data || [];
+      if (list.length && !confirm("Existing enquiries with this mobile (up to 20 visible matches):\n" + list.map(l => l.student_name + " — " + (STAGE[l.status] || l.status)).join("\n") + "\n\nCheck whether this is the same student. Add a separate enquiry anyway?")) return;
+      const r = await sb.from("admissions").insert(row);
+      if (r.error) { $("addErr").textContent = r.error.message; return; }
+      toast("Enquiry added"); S.tab = "today"; await refreshAfter();
+    } catch (_) { $("addErr").textContent = "Could not confirm save. Check existing enquiries before retrying."; }
+    finally { delete f.dataset.saving; if (button) button.disabled = false; }
+    return;
   }
 });
 document.addEventListener("input", (e) => { const k = e.target.dataset?.f; if (k === "q") { S.f.q = e.target.value; const pos = e.target.selectionStart; paint(); const n = document.querySelector('[data-f="q"]'); n.focus(); n.setSelectionRange(pos, pos); } });
