@@ -39,6 +39,12 @@ begin
     raise exception 'CRM access required' using errcode='42501';
   end if;
   select jsonb_build_object(
+    'total',count(*),
+    'new',count(*) filter(where status='new'),
+    'interested',count(*) filter(where interest::text='interested'),
+    'thinking',count(*) filter(where interest::text='maybe'),
+    'not_interested',count(*) filter(where interest::text='not_interested'),
+    'admitted',count(*) filter(where status='approved'),
     'open', count(*) filter(where status in ('new','contacted','processing')),
     'today', count(*) filter(where status in ('new','contacted','processing') and next_follow_up_at>=day_start and next_follow_up_at<day_start+interval '24 hours'),
     'overdue', count(*) filter(where status in ('new','contacted','processing') and next_follow_up_at<now()),

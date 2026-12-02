@@ -386,18 +386,33 @@
           return `<div class="hub-lead"><b>${esc(a.student_name)}</b><small>${esc([a.course_interest, a.school_name].filter(Boolean).join(" · ") || "—")}</small><small>👤 ${esc(who.get(a.assigned_to) || "Unassigned")}${a.next_follow_up_at ? " · follow-up " + esc(fmtDate(a.next_follow_up_at)) : ""}</small>
             ${a.message ? `<p>${esc(a.message).slice(0, 160)}</p>` : ""}
             <div class="hub-leadmeta"><span>${ago(a.created_at)}</span>${a.phone ? `<a class="hub-link" href="tel:${esc(a.phone)}">Call</a><a class="hub-link" target="_blank" rel="noopener" href="https://wa.me/${esc(wa91)}?text=${encodeURIComponent(`Hello${a.parent_name ? " " + a.parent_name : ""}, this is SIR Kolhapur regarding the admission enquiry for ${a.student_name}.`)}">WhatsApp</a>` : ""}</div>
-            <select class="hub-stage" data-hub-stage="${esc(a.id)}">${STAGES.map(([v, l]) => `<option value="${v}"${v === a.status ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></div>`;
+            <select class="hub-stage" data-hub-stage="${esc(a.id)}" data-current-stage="${esc(a.status)}">${STAGES.map(([v, l]) => `<option value="${v}"${v === a.status ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></div>`;
         }).join("") || '<div class="hub-colempty">No enquiries on this page</div>'}
         <div class="hub-actions"><button class="hub-btn2" data-admission-stage="${st}" data-admission-page="${page - 1}" ${page ? "" : "disabled"}>Previous</button>
         <button class="hub-btn2" data-admission-stage="${st}" data-admission-page="${page + 1}" ${(page + 1) * admissionPageSize < count ? "" : "disabled"}>Next</button></div></div>`;
       }).join("")}</div>`;
   }
   async function setStage(id, status, el) {
+    const previous = el.dataset.currentStage;
+    if (status === previous || el.disabled) return;
+    const patch = { status };
+    if (status === "rejected") {
+      const reason = prompt("Enter the reason this enquiry was lost.")?.trim();
+      if (!reason || reason.length > 500) { el.value = previous; return; }
+      patch.lost_reason = reason;
+    }
+    if (!["new", "contacted", "processing"].includes(status)) patch.next_follow_up_at = null;
     el.disabled = true;
-    const r = await q(db().from("admissions").update({ status }).eq("id", id).is("archived_at",null).select("id").single());
+    const r = await q(db().from("admissions").update(patch).eq("id", id).eq("status",previous)
+      .is("archived_at",null).select("id").single());
     el.disabled = false;
-    if (r.error) { alert("Could not change the stage: " + (r.error.message || r.error)); return; }
-    LOADED.delete("hubAdmissions"); RENDER.hubAdmissions(true);
+    if (r.error) {
+      el.value = previous;
+      alert("Could not change the stage: " + (r.error.message || r.error));
+      return;
+    }
+    LOADED.delete("hubAdmissions");
+    RENDER.hubAdmissions(true);
   }
 
   // -------------------------------------------------------------------

@@ -114,4 +114,18 @@ end;
 $$;
 revoke all on function public.crm_import_existing_phones(text[]) from public,anon;
 grant execute on function public.crm_import_existing_phones(text[]) to authenticated;
+create or replace function public.crm_import_history()
+returns table(batch_id uuid, started_at timestamptz, imported_count bigint)
+language plpgsql stable security invoker set search_path='' as $$
+begin
+  if auth.uid() is null or coalesce(public.crm_role(),'') not in ('admin','lead') then
+    raise exception 'Bulk import requires management' using errcode='42501';
+  end if;
+  return query select r.batch_id,min(r.created_at),count(*)
+    from public.crm_import_rows r group by r.batch_id
+    order by min(r.created_at) desc,r.batch_id desc limit 25;
+end;
+$$;
+revoke all on function public.crm_import_history() from public,anon;
+grant execute on function public.crm_import_history() to authenticated;
 commit;

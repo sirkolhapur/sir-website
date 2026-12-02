@@ -105,6 +105,8 @@ header .btn,#toast{color:white}
 .pill.new{color:#075672}.pill.processing{color:#523787}
 .pill.contacted,.pill.maybe,.pill.warm,.warnbox,.quick button,.col h4 i{color:#855300}
 .outcomes button.on{background:var(--navy);color:white}
+.directoryCounts{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 12px}
+.preview{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bulkRows{overflow:auto;margin:8px 0}
 #bulkPreview{display:flex;align-items:end;gap:8px;margin:12px 0}
 .back{margin-bottom:12px}
@@ -238,11 +240,20 @@ function homeQuery(key) {
   query = key === "overdue" ? query.lt("next_follow_up_at",now) : query.gte("next_follow_up_at",now).lt("next_follow_up_at",tomorrow);
   return query.order("next_follow_up_at").order("id");
 }
+async function loadPreviews(leads) {
+  if (!leads.length) return;
+  const {data,error}=await sb.rpc("crm_latest_activity",{p_ids:[...new Set(leads.map(lead=>lead.id))]});
+  if (error) return;
+  const previews=new Map(data.map(activity=>[activity.admission_id,activity]));
+  leads.forEach(lead=>{ lead.preview=previews.get(lead.id); });
+}
 async function loadHome() {
-  return Promise.all(homeSections.filter(([key])=>key!=="unassigned" || isLead()).map(async ([key]) => {
+  const pages=await Promise.all(homeSections.filter(([key])=>key!=="unassigned" || isLead()).map(async ([key]) => {
     const page = homePages.get(key) || 0;
     return [key, await homeQuery(key).range(page*pageSize,(page+1)*pageSize-1)];
   }));
+  await loadPreviews(pages.flatMap(([,result])=>result.data || []));
+  return pages;
 }
 async function loadBoard() {
   const request = ++boardRequest, actor = S.me;
@@ -304,10 +315,10 @@ $("retryRefresh").onclick = async () => {
 function paint() {
   const counts = S.counts || {};
   $("kpis").innerHTML = [
-    ["Open enquiries", counts.open, "", "all"], ["Follow-ups today", counts.today, "warn", "today"],
-    ["Overdue follow-ups", counts.overdue, "bad", "today"], ["New, not called", counts.fresh, "warn", "today"],
+    ["Open enquiries", counts.open, "", "all"], ["Follow-ups today", counts.today, "warn", "tasks"],
+    ["Overdue follow-ups", counts.overdue, "bad", "tasks"], ["New, not called", counts.fresh, "warn", "today"],
     ["Admitted this month", counts.approved_month, "ok", "reports"],
-  ].map(([l, v, t, go]) => `<div class="kpi ${t}" data-go="${go}"><span>${l}</span><b>${v ?? "—"}</b></div>`).join("");
+  ].map(([l, v, t, go]) => `<div class="kpi ${t}" data-go="${go}" ${go==="tasks"?`data-bucket="${t==="warn"?"today":"overdue"}"`:""}><span>${l}</span><b>${v ?? "—"}</b></div>`).join("");
   const tabs = [["today", "Home"], ["all", "Leads"], ["add", "Add"], ["tasks", "Tasks"], ["reports", "Reports"]];
   if (S.me.role !== "admin" && S.tab === "archive") S.tab = "today";
   $("tabs").innerHTML = tabs.map(([id, l]) => `<button class="tab${S.tab === id ? " on" : ""}" data-tab="${id}" ${S.tab===id?'aria-current="page"':""}>${l}</button>`).join("");
@@ -321,7 +332,8 @@ function vArchive() {
 function row(l) {
   const fu = l.next_follow_up_at ? `<span class="${overdue(l) ? "over" : isToday(l.next_follow_up_at) ? "due" : ""}">${overdue(l) ? "Overdue · " : ""}${fmt(l.next_follow_up_at)}</span>` : "no follow-up set";
   return `<div class="lead" data-open="${esc(l.id)}"><div><b>${esc(l.student_name)}</b> ${l.priority !== "normal" ? `<span class="pill ${esc(l.priority)}">${esc(l.priority)}</span>` : ""} ${l.interest ? `<span class="pill ${esc(l.interest)}">${esc(INT[l.interest] || l.interest)}</span>` : ""}
-    <small>${esc([l.student_class, l.course_interest, SOURCE[l.source]].filter(Boolean).join(" · "))}</small></div>
+    <small>${esc([l.student_class, l.course_interest, SOURCE[l.source]].filter(Boolean).join(" · "))}</small>
+    ${l.preview?`<small class="preview">${esc(l.preview.note || evTitle(l.preview))}</small>`:""}</div>
     <div class="mid"><span class="pill ${esc(l.status)}">${esc(STAGE[l.status] || l.status)}</span><small>Last contact ${ago(l.last_contacted_at)}</small></div>
     <div class="mid"><small>Follow-up</small>${fu}${isLead() ? `<small>${esc(nameOf(l.assigned_to))}</small>` : ""}</div>
     <div class="acts">${l.phone ? `<a class="btn sm" href="tel:${esc(l.phone)}" data-stop="1">Call</a><a class="btn sm green" target="_blank" rel="noopener" href="https://wa.me/${esc(phone91(l.phone))}" data-stop="1">WA</a>` : ""}</div></div>`;
@@ -403,6 +415,8 @@ async function loadDirectory(reset=false) {
     if(term) q=q.or(["student_name","parent_name","phone","school_name"].map(k=>k+'.ilike."%'+term+'%"').join(","));
     const r=await q.order("created_at",{ascending:false}).order("id",{ascending:false}).range(directory.page*50,directory.page*50+49);
     if(seq!==directory.seq||actor!==S.me) return;
+    if (!r.error) await loadPreviews(r.data || []);
+    if(seq!==directory.seq||actor!==S.me) return;
     if(r.error) directory.error=r.error.message;
     else {directory.rows=r.data||[];directory.total=r.count||0;}
   } catch(e) {if(seq===directory.seq) directory.error="Unable to load enquiries";}
@@ -411,7 +425,9 @@ async function loadDirectory(reset=false) {
 function vAll() {
   const f = S.f;
   const list = directory.rows;
-  return `<button class="btn sm back" data-tab="board">Pipeline board</button><div class="filters"><label>Stage<select data-f="stage"><option value="open"${f.stage === "open" ? " selected" : ""}>Open (New, Contacted, Demo)</option><option value=""${!f.stage ? " selected" : ""}>All</option>${STAGES.map(([v, l]) => `<option value="${v}"${f.stage === v ? " selected" : ""}>${l}</option>`).join("")}</select></label>
+  const metrics=[["total","Total"],["new","New"],["interested","Interested"],["thinking","Thinking"],["not_interested","Not Interested"],["admitted","Admitted"]];
+  const counts=`<div class="directoryCounts">${metrics.map(([key,label])=>`<span class="pill">${label} ${S.counts?.[key] ?? "—"}</span>`).join("")}</div>`;
+  return counts + `<button class="btn sm back" data-tab="board">Pipeline board</button><div class="filters"><label>Stage<select data-f="stage"><option value="open"${f.stage === "open" ? " selected" : ""}>Open (New, Contacted, Demo)</option><option value=""${!f.stage ? " selected" : ""}>All</option>${STAGES.map(([v, l]) => `<option value="${v}"${f.stage === v ? " selected" : ""}>${l}</option>`).join("")}</select></label>
     <label>Source<select data-f="source"><option value="">All sources</option>${SOURCES.map(([v, l]) => `<option value="${v}"${f.source === v ? " selected" : ""}>${l}</option>`).join("")}</select></label>
     ${S.hasInterest ? `<label>Interest<select data-f="interest"><option value="">Any</option><option value="none"${f.interest === "none" ? " selected" : ""}>Not asked yet</option>${INTEREST.map(([v, l]) => `<option value="${v}"${f.interest === v ? " selected" : ""}>${l}</option>`).join("")}</select></label>` : ""}
     ${isLead() ? `<label>Counsellor<select data-f="who"><option value="">Everyone</option><option value="none"${f.who === "none" ? " selected" : ""}>Unassigned</option>${S.counsellors.map((c) => `<option value="${esc(c.id)}"${f.who === c.id ? " selected" : ""}>${esc(c.full_name)}</option>`).join("")}</select></label>` : "<span></span>"}
@@ -435,7 +451,8 @@ function vAdd() {
     <a class="btn" href="crm/SIR_Lead_Import_Template.xlsx" download>Download sample template</a>
     <details><summary>View sample format</summary><p>Student Name and Mobile Number are required. Follow-up times use YYYY-MM-DD HH:MM (IST). The template lists every supported column.</p></details>
     <form id="bulkPreview"><label>Upload Excel or CSV<input name="file" type="file" accept=".xlsx,.csv" required></label><button class="btn" type="submit" ${bulk.busy?"disabled":""}>Validate &amp; Preview</button></form>
-    <div id="bulkResults">${bulkResults()}</div></section>`;
+    <div id="bulkResults">${bulkResults()}</div>
+    <button class="btn" data-bulk="history">View recent import history</button><div id="bulkHistory" role="status"></div></section>`;
   return `<form class="card" id="addForm"><h3>Single enquiry</h3><div class="grid2">
     <label>Mobile number <input name="phone" required inputmode="tel" autocomplete="off" pattern="\\+?[0-9 ]{10,15}" title="Indian mobile number"></label>
     <label>Student name <input name="student_name" required maxlength="120"></label>
@@ -522,6 +539,14 @@ async function importBulk() {
     bulk.message="Import finished. Review any rejected rows.";
   } catch { if (actor===S.me) bulk.message="Import paused. Retry the remaining rows in this session."; }
   finally { if (actor===S.me) { bulk.busy=false; updateBulk(); } }
+}
+async function loadBulkHistory() {
+  const history=$("bulkHistory"), actor=S.me;
+  history.textContent="Loading import history…";
+  const {data,error}=await sb.rpc("crm_import_history");
+  if (actor!==S.me || $("bulkHistory")!==history) return;
+  if (error) { history.textContent="Could not load import history. Try again."; return; }
+  history.innerHTML=data.length?`<table><tr><th>Started (IST)</th><th>Imported rows</th></tr>${data.map(batch=>`<tr><td>${fmt(batch.started_at)}</td><td>${Number(batch.imported_count)}</td></tr>`).join("")}</table>`:"No imports recorded.";
 }
 function downloadBulkErrors() {
   const csv=bulk.entries.filter(entry=>["invalid","duplicate"].includes(entry.status))
@@ -782,6 +807,7 @@ document.addEventListener("click", async (e) => {
   if (t.dataset.bulk && !t.disabled && isLead()) {
     if (t.dataset.bulk==="import") return importBulk();
     if (t.dataset.bulk==="errors") return downloadBulkErrors();
+    if (t.dataset.bulk==="history") return loadBulkHistory();
     if (t.dataset.bulk==="review") bulk.reviewOnly=!bulk.reviewOnly;
     if (t.dataset.bulk==="sibling" && !bulk.busy) {
       const entry=bulk.entries.find(item=>item.row.row_number===Number(t.dataset.row));
@@ -794,7 +820,10 @@ document.addEventListener("click", async (e) => {
     S.tab = t.dataset.tab || t.dataset.go;
     if (S.tab==="all") return loadDirectory(true);
     if (S.tab==="reports") return loadReport();
-    if (S.tab==="tasks") return loadTasks();
+    if (S.tab==="tasks") {
+      if (t.dataset.bucket) Object.assign(taskState,{bucket:t.dataset.bucket,date:"",page:0});
+      return loadTasks();
+    }
     paint();
     if (S.tab==="board") return loadBoard();
     return;

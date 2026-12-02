@@ -14,6 +14,7 @@ Apply these scripts in order to a staging copy of the existing Supabase schema. 
 10. `crm/admission-roles-and-audit.sql`
 11. `crm/bulk-import.sql`
 12. `crm/restricted-claim.sql`
+13. `crm/directory-preview.sql`
 
 Take a schema snapshot and confirm backups before applying. Verify the staging owner of the archive RPC, exposed grants, and the complete pre-existing RLS and trigger definitions. Test Reception stage changes, anonymous website enquiries, SAGE synchronization and enrolment with synthetic accounts. Existing approved records without a reliable event retain a null confirmation date. Task backfill creates pending items from the existing schedule without inferring historical completions.
 

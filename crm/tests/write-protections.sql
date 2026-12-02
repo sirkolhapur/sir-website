@@ -41,6 +41,7 @@ commit;
 \ir ../admission-roles-and-audit.sql
 \ir ../bulk-import.sql
 \ir ../restricted-claim.sql
+\ir ../directory-preview.sql
 
 begin;
 set local role authenticated;
@@ -82,6 +83,7 @@ begin
   assert activity=crm_save_call_v1(lead,'00000000-0000-4000-8000-000000000002','connected','Synthetic note','interested',now(),false);
   assert (select count(*) from admission_activities where admission_id=lead)=1;
   assert (select interest from admissions where id=lead)='interested';
+  assert (select note from crm_latest_activity(array[lead]))='Synthetic note';
   select id into task from crm_followup_tasks where admission_id=lead and state='pending';
   assert task is not null;
   assert crm_complete_followup(task,next_date);
@@ -102,6 +104,7 @@ begin
   assert (select result from crm_import_leads('00000000-0000-4000-8000-000000000004',
     '[{"row_number":1,"student_name":"Synthetic import","phone":"0000000007","note":"Imported note"}]'))='already_imported';
   assert (select count(*) from admission_activities where note='Imported note')=1;
+  assert (select imported_count from crm_import_history())=1;
   assert (select result from crm_import_leads('00000000-0000-4000-8000-000000000005',
     '[{"row_number":1,"student_name":"Synthetic import","phone":"0000000007"}]'))='duplicate';
   update admissions set assigned_to='00000000-0000-4000-8000-000000000003'
