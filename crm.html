@@ -1070,10 +1070,10 @@ async function openLead(id) {
     <button class="btn gold" type="submit" ${!OPEN.includes(l.status)||l.crm_held_at?"disabled":""}>Save follow-up</button>
     ${!OPEN.includes(l.status)||l.crm_held_at?"<p>Only active enquiries can be scheduled.</p>":""}</form>
     </div><div id="profileWhatsApp" hidden>
-    ${p ? `<a class="btn green" href="https://wa.me/${esc(p)}" target="_blank" rel="noopener" data-wa="opened chat">Open WhatsApp</a>` : ""}
-    <div class="card"><h3>WhatsApp</h3>${p ? `<div class="wa">${T.map(([t, m]) => `<a target="_blank" rel="noopener" href="https://wa.me/${esc(p)}?text=${hi(m)}" data-wa="${esc(t)}">${esc(t)} ↗</a>`).join("")}</div>` : '<div class="empty">No phone number.</div>'}</div>
-    <section class="card"><h3>WhatsApp Communication</h3>
-      <button class="btn sm" data-communication="${esc(l.id)}">Open messages</button><div id="studentMessages" role="status"></div></section>
+    <section class="card"><h3>SAGE Scholarship Invitation</h3><p>13 December · Murgud | 20 December · Kolhapur. Send only with verified WhatsApp consent. No automatic invitations.</p>
+      <button class="btn gold" data-communication="${esc(l.id)}">Scholarship invitation &amp; history</button><div id="studentMessages" role="status"></div></section>
+    <section class="card"><h3>Normal communication</h3><p>Use the WhatsApp account signed in on this device. CRM records chat opening, not delivery.</p>${p ? `<a class="btn green" href="https://wa.me/${esc(p)}" target="_blank" rel="noopener" data-wa="opened chat">Open WhatsApp ↗</a>` : "<p>No phone number available.</p>"}
+      <a class="btn sm" href="https://app.aisensy.com/" target="_blank" rel="noopener noreferrer">Official AiSensy inbox ↗</a></section>
     </div><div id="profileMoreDetails" hidden><div id="studentJourney">${journeyMarkup(l)}</div>
     <form class="card" id="editForm"><h3>Stage & details</h3><div class="grid2">
       <label>Stage<select name="status">${STAGES.filter(([value]) => isLead() || value !== "approved" || value === l.status).map(([v, t]) => `<option value="${v}"${v === l.status ? " selected" : ""}>${t}</option>`).join("")}</select></label>
@@ -1120,10 +1120,8 @@ async function loadMessages(id) {
   if(history.error || templates.error || inbound.error) { panel.textContent="Could not load messages. Try again."; return; }
   panel.innerHTML=inbound.data.map(message=>`<p><b>Received</b> · ${fmt(message.received_at)} · ${esc(message.body || message.media_type || "Unsupported message")}
     ${message.media_type?`<button class="btn sm" data-media="${esc(message.inbox_key)}">Download attachment</button>`:""}</p>`).join("")+(history.data.map(message=>`<p>${esc(message.crm_message_templates?.template_name || "Template")} · ${esc(message.state)} · ${fmt(message.scheduled_at)}</p>`).join("") || "<p>No provider messages recorded.</p>") +
-    `<form id="messageForm"><label>Approved template<select name="template" required><option value="">Choose template</option>
-      ${templates.data.map(t=>`<option value="${esc(t.id)}">${esc(t.template_name)} (${esc(t.language)})</option>`).join("")}</select></label>
-      <label>Schedule (IST, optional)<input type="datetime-local" name="schedule"></label>
-      <button class="btn gold" type="submit" ${templates.data.length?"":"disabled"}>Queue message</button></form>
+    `<form id="messageForm"><button class="btn gold" type="submit" ${templates.data.some(t=>t.template_name==="sir_sage_scholarship_invite")?"":"disabled"}>Send scholarship invitation</button>
+      ${templates.data.some(t=>t.template_name==="sir_sage_scholarship_invite")?"":"<p>Invitation not enabled yet.</p>"}</form>
       <button class="btn sm" data-consent="yes">Record verified opt-in</button><button class="btn sm" data-consent="no">Opt out</button>`;
 }
 function journeyMarkup(lead,milestones=[],enrolledAt=null) {
@@ -1447,16 +1445,15 @@ document.addEventListener("submit", async (e) => {
     if(!$("drawer").contains(f)) return;
     const id=$("drawer").dataset.id, actor=S.me, button=f.querySelector("button[type=submit]");
     if(!id || button.disabled) return;
-    const signature=f.elements.template.value+"|"+f.elements.schedule.value;
-    if(f.dataset.signature!==signature) { f.dataset.signature=signature; f.dataset.request=crypto.randomUUID(); }
+    if(!confirm("Send one paid scholarship invitation to this student's WhatsApp number? Confirm consent and recipient first.")) return;
+    if(!f.dataset.request) f.dataset.request=crypto.randomUUID();
     button.disabled=true;
     try {
-      const {data,error}=await sb.rpc("crm_enqueue_messages",{p_request:f.dataset.request,p_ids:[id],p_template:f.elements.template.value,
-        p_when:f.elements.schedule.value?fromLocal(f.elements.schedule.value):null});
+      const {data,error}=await sb.rpc("crm_queue_sage_invite",{p_request:f.dataset.request,p_id:id});
       if(actor!==S.me) return;
       if(error) return toast(error.message);
-      if(!data) return toast("No message queued. Check the recipient’s consent.");
-      toast("Message queued.");
+      if(!data) return toast("Not queued: consent, campaign readiness or duplicate invitation.");
+      toast("Invitation queued. Delivery is not yet confirmed.");
       if($("drawer").dataset.id===id) await loadMessages(id);
     } catch { toast("Could not confirm the queue request. Retry with the same details."); }
     finally { button.disabled=false; }
