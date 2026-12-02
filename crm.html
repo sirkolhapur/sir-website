@@ -7,7 +7,16 @@
      frame on another site (clickjacking). GitHub Pages cannot send headers. -->
 <meta http-equiv="Content-Security-Policy" content="object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<style id="sirAntiClickjack">body{display:none!important}</style>
+<style id="sirAntiClickjack">body{display:none!important}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid #294e90;outline-offset:2px}
+#studentMessages p,.resolution,.card article p{overflow-wrap:anywhere}
+#tabs button{min-height:44px}
+@media(max-width:600px){
+  .profileActions .btn{min-height:44px;flex:1 0 calc(50% - 8px)}
+  .resolveInbox select,.taskComplete input{max-width:100%;min-width:0}
+  .outcomes button,.quick button{min-height:44px}
+}
+</style>
 <script>if(window.self===window.top){var sirAC=document.getElementById("sirAntiClickjack");if(sirAC)sirAC.parentNode.removeChild(sirAC);}else{window.top.location=window.self.location;}</script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="robots" content="noindex, nofollow">
@@ -204,20 +213,30 @@ const canUseVoice = () => Boolean(LocalSpeech && "processLocally" in LocalSpeech
 
 // ------------------------------------------------------------- auth
 function showLogin(msg) { $("appView").classList.add("hide"); $("loginView").classList.remove("hide"); if (msg) { $("loginErr").textContent = msg; $("loginErr").classList.remove("hide"); } }
+let authRevision=0;
 async function enter() {
+  const revision=++authRevision;
+  try { await draftsReady; } catch { return showLogin("Could not load CRM draft protection. Retry the page."); }
   const { data, error } = await sb.rpc("crm_whoami");
-  if (error) { await sb.auth.signOut(); return showLogin("CRM is not set up yet (database update pending). Ask the admin."); }
+  if(revision!==authRevision) return;
+  if (error) { draftStore.clear(); await sb.auth.signOut(); return showLogin("CRM is not set up yet (database update pending). Ask the admin."); }
   if (!data) {
     const access=await sb.rpc("crm_reporting_access");
+    if(revision!==authRevision) return;
     if(access.data===true) {
+      draftStore.clear();
       S.me={role:"management",full_name:"Management"};
       S.tab="reports";
       $("meName").textContent="Management"; $("meRole").textContent="Analytics access";
       $("loginView").classList.add("hide"); $("appView").classList.remove("hide");
       return loadReport();
     }
-    await sb.auth.signOut(); return showLogin("This login does not have CRM access.");
+    draftStore.clear(); await sb.auth.signOut(); return showLogin("This login does not have CRM access.");
   }
+  const auth = await sb.auth.getUser();
+  if(revision!==authRevision) return;
+  if (!auth.data?.user?.id) { draftStore.clear(); return showLogin("Could not confirm your account. Sign in again."); }
+  draftStore.open(auth.data.user.id);
   S.me = data;
   $("meName").textContent = data.full_name; $("meRole").textContent = data.designation || (data.role === "admin" ? "Admin" : data.role);
   $("loginView").classList.add("hide"); $("appView").classList.remove("hide");
@@ -232,7 +251,7 @@ $("loginForm").addEventListener("submit", async (e) => {
   if (error) return showLogin("Wrong Login ID or password.");
   $("loginPassword").value = ""; enter();
 });
-$("logoutBtn").onclick = async () => { stopReminders(); await sb.auth.signOut(); S.me = null; homePages.clear(); boardPages.clear(); boardData.clear(); S.home=null; inbox.result=null; ++inbox.request; archivePage=0; report.data=null; Object.assign(bulk,{entries:[],batch:null,message:"",busy:false}); closeLead(); noteDrafts.clear(); ++directory.seq; clearTimeout(directoryTimer); directory.rows=[]; directory.total=0; S.leads = []; S.archived = []; S.archiveError = ""; S.tab = "today"; $("view").innerHTML = ""; $("drawer").innerHTML = ""; $("drawer").classList.add("hide"); showLogin(); };
+$("logoutBtn").onclick = async () => { ++authRevision; stopReminders(); draftStore?.clear(); await sb.auth.signOut(); S.me = null; homePages.clear(); boardPages.clear(); boardData.clear(); S.home=null; inbox.result=null; ++inbox.request; archivePage=0; report.data=null; Object.assign(bulk,{entries:[],batch:null,message:"",busy:false}); closeLead(); noteDrafts.clear(); ++directory.seq; clearTimeout(directoryTimer); directory.rows=[]; directory.total=0; S.leads = []; S.archived = []; S.archiveError = ""; S.tab = "today"; $("view").innerHTML = ""; $("drawer").innerHTML = ""; $("drawer").classList.add("hide"); showLogin(); };
 sb.auth.getSession().then(({ data }) => { if (data?.session) enter(); });
 
 // ------------------------------------------------------------- data
@@ -354,11 +373,38 @@ async function loadInbox() {
   const actor=S.me, request=++inbox.request;
   inbox.result=null;
   paint();
-  const result=await sb.from("crm_message_inbound").select("admission_id,body,media_type,received_at,admissions(student_name)")
+  const result=await sb.from("crm_message_inbound").select("inbox_key,admission_id,body,media_type,received_at,admissions(student_name)")
     .order("received_at",{ascending:false}).limit(50);
   if(actor!==S.me || request!==inbox.request || S.tab!=="inbox") return;
   inbox.result=result;
   paint();
+}
+async function matchInbox(button) {
+  const actor=S.me, panel=button.nextElementSibling, key=button.dataset.resolve;
+  button.disabled=true; panel.textContent="Finding matching enquiries…";
+  try {
+    const {data,error}=await sb.rpc("crm_inbound_candidates",{p_message:key});
+    if(actor!==S.me || !panel.isConnected) return;
+    if(error) {panel.textContent=error.message;return;}
+    panel.innerHTML=data.length?`<form class="resolveInbox" data-message="${esc(key)}">
+      <label>Link message to enquiry<select name="lead" required><option value="">Choose the intended student</option>
+      ${data.map(row=>`<option value="${esc(row.id)}">${esc(row.student_name)}</option>`).join("")}
+      </select></label><button class="btn gold" type="submit">Link message</button></form>`:"No matching active enquiry.";
+  } catch { if(panel.isConnected) panel.textContent="Could not load matching enquiries. Try again."; }
+  finally {button.disabled=false;}
+}
+async function downloadMedia(button) {
+  const actor=S.me;
+  button.disabled=true;
+  try {
+    const {data,error}=await sb.functions.invoke("crm-media",{body:{message:button.dataset.media}});
+    if(actor!==S.me) return;
+    if(error || !(data instanceof Blob)) return toast("Attachment could not be retrieved.");
+    const url=URL.createObjectURL(data), link=document.createElement("a");
+    link.href=url; link.download="whatsapp-attachment"; link.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+  } catch {toast("Attachment could not be retrieved.");}
+  finally {button.disabled=false;}
 }
 function vInbox() {
   if(!inbox.result) return '<p role="status">Loading inbox…</p>';
@@ -367,6 +413,8 @@ function vInbox() {
     ${inbox.result.data.map(row=>`<article class="card">
       ${row.admission_id?`<button class="btn sm" data-open="${esc(row.admission_id)}">${esc(row.admissions?.student_name || "Open enquiry")}</button>`:"<b>Unmatched or shared mobile</b>"}
       <small>${fmt(row.received_at)}</small><p>${esc(row.body || row.media_type || "Unsupported message")}</p>
+      ${row.media_type?`<button class="btn sm" data-media="${esc(row.inbox_key)}">Download attachment</button>`:""}
+      ${!row.admission_id && S.me.role==="admin"?`<button class="btn sm" data-resolve="${esc(row.inbox_key)}">Find matching enquiries</button><div class="resolution" role="status"></div>`:""}
     </article>`).join("") || "<p>No messages received.</p>"}</section>`;
 }
 function vArchive() {
@@ -426,7 +474,7 @@ function vTasks() {
     <span class="pill ${esc(lead.priority || "")}">${esc(lead.priority || "normal")}</span>
     <p>${closed_at?"Completed "+fmt(closed_at):"Scheduled "+fmt(scheduled_at)}</p>
     ${lead.phone?`<a href="tel:${esc(lead.phone)}" class="btn sm">Call</a>`:""}
-    ${bucket==="completed"?"":`<form class="taskComplete" data-task-id="${esc(id)}"><label>Next follow-up (IST, optional)<input name="next" type="datetime-local"></label><button class="btn gold" type="submit">Complete task</button></form>`}
+    ${bucket==="completed"?"":`<form class="taskComplete" data-task-id="${esc(id)}"><label>Next follow-up (IST, optional)<input name="next" type="datetime-local" value="${esc(draftStore.get("task:"+id)?.next || "")}"></label><button class="btn gold" type="submit">Complete task</button></form>`}
   </div>`).join("") || '<p>No tasks match.</p>') + pageControls("tasks",page,result.count,"task");
 }
 function renderHomeSections(sections) {
@@ -771,7 +819,37 @@ function vScript() {
 
 // ------------------------------------------------------------ drawer
 let drawerRequest = 0;
-const noteDrafts = new Map();
+let sessionDraftStorage;
+try { sessionDraftStorage = window.sessionStorage; } catch {}
+let draftStore;
+const draftsReady=import("./js/sir-crm-drafts.mjs").then(({createDraftStore})=>{
+  draftStore=createDraftStore(sessionDraftStorage);
+});
+const noteDrafts = {
+  get(id) { return draftStore.get("note:"+id); },
+  set(id,value) { draftStore.set("note:"+id,value); },
+  delete(id) { draftStore.delete("note:"+id); },
+  clear() { draftStore.clear(); },
+};
+function saveCallDraft(form) {
+  const id=$("drawer").dataset.id;
+  if(!form || !id || !$("drawer").contains(form)) return;
+  const previous=draftStore.get("call:"+id) || {};
+  draftStore.set("call:"+id,{...previous,text:form.note.value,next:form.next.value,
+    outcome:form.dataset.outcome || "",interest:form.dataset.interest || ""});
+}
+function restoreCallDraft(id) {
+  const form=$("callForm"), draft=draftStore.get("call:"+id);
+  if(!form || !draft) return;
+  form.note.value=draft.text || "";
+  form.next.value=draft.next || "";
+  form.dataset.outcome=draft.outcome || "";
+  form.dataset.interest=draft.interest || "";
+  for(const button of form.querySelectorAll("[data-outcome],[data-interest]")) {
+    const on=button.dataset.outcome?button.dataset.outcome===draft.outcome:button.dataset.interest===draft.interest;
+    button.classList.toggle("on",on); button.setAttribute("aria-pressed",String(on));
+  }
+}
 function closeLead() {
   ++drawerRequest;
   const drawer = $("drawer");
@@ -857,8 +935,8 @@ async function openLead(id) {
     <div class="profileActions">${l.phone ? `<a class="btn gold" href="tel:${esc(l.phone)}">Call</a><a class="btn green" href="https://wa.me/${esc(p)}" target="_blank" rel="noopener" data-wa="opened chat">WhatsApp</a>` : ""}<button class="btn" data-profile-section="callForm">Follow-up</button><button class="btn" data-profile-section="editForm">Details</button></div>
     <div class="card"><h3>Conversation history</h3><div class="timeline" id="historyList"></div><p id="historyStatus" role="status"></p><button type="button" class="btn sm hide" id="historyMore">Load older activity</button></div>
     <form class="card" id="noteForm"><label>Internal note<textarea name="note" required maxlength="2000" placeholder="What did the student or parent say?">${esc(noteDrafts.get(id)?.text || "")}</textarea></label><button class="btn gold" type="submit">Save note</button></form>
-    <form class="card" id="callForm"><h3>After the call — save what happened</h3><div class="ask">How did the call go?</div><div class="outcomes">${OUTCOMES.map(([v, t]) => `<button type="button" data-outcome="${v}">${t}</button>`).join("")}</div>
-      ${S.hasInterest ? `<div class="ask">Is the student interested?</div><div class="outcomes">${INTEREST.map(([v, t]) => `<button type="button" data-interest="${v}">${t}</button>`).join("")}</div>` : ""}
+    <form class="card" id="callForm"><h3>After the call — save what happened</h3><div class="ask">How did the call go?</div><div class="outcomes">${OUTCOMES.map(([v, t]) => `<button type="button" data-outcome="${v}" aria-pressed="false">${t}</button>`).join("")}</div>
+      ${S.hasInterest ? `<div class="ask">Is the student interested?</div><div class="outcomes">${INTEREST.map(([v, t]) => `<button type="button" data-interest="${v}" aria-pressed="false">${t}</button>`).join("")}</div>` : ""}
       <label>Note — what was discussed<textarea name="note" maxlength="2000" placeholder="What they said, doubts, fees, timing…"></textarea></label>
       ${canUseVoice()?'<button type="button" class="btn sm" data-voice="1">Dictate note</button>':""}
       <label style="margin-top:8px">Next contact date and time<input name="next" type="datetime-local" value="${l.next_follow_up_at && new Date(l.next_follow_up_at) > new Date() ? toLocal(l.next_follow_up_at) : ""}"></label>
@@ -880,6 +958,8 @@ async function openLead(id) {
       <button class="btn gold" type="submit" style="margin-top:10px">Save</button></form>
     ${S.me.role === "admin" ? `<button class="btn sm danger" data-archive="${esc(l.id)}" ${l.status === "approved" ? "disabled" : ""}>Archive enquiry</button>` : ""}</div>`;
   d.dataset.id = id;
+  d.dataset.revision = l.updated_at || "";
+  restoreCallDraft(id);
   await Promise.all([loadHistory(id, request),loadJourney(l,request)]);
 }
 async function loadJourney(lead,request) {
@@ -898,11 +978,12 @@ async function loadMessages(id) {
     sb.from("crm_message_queue").select("id,scheduled_at,created_at,state,crm_message_templates(template_name,language)")
       .eq("admission_id",id).order("id",{ascending:false}).limit(50),
     sb.from("crm_message_templates").select("id,template_name,language").eq("approved",true).order("template_name"),
-    sb.from("crm_message_inbound").select("body,media_type,received_at").eq("admission_id",id).order("received_at",{ascending:false}).limit(50),
+    sb.from("crm_message_inbound").select("inbox_key,body,media_type,received_at").eq("admission_id",id).order("received_at",{ascending:false}).limit(50),
   ]);
   if(actor!==S.me || panel!==$("studentMessages")) return;
   if(history.error || templates.error || inbound.error) { panel.textContent="Could not load messages. Try again."; return; }
-  panel.innerHTML=inbound.data.map(message=>`<p><b>Received</b> · ${fmt(message.received_at)} · ${esc(message.body || message.media_type || "Unsupported message")}</p>`).join("")+(history.data.map(message=>`<p>${esc(message.crm_message_templates?.template_name || "Template")} · ${esc(message.state)} · ${fmt(message.scheduled_at)}</p>`).join("") || "<p>No provider messages recorded.</p>") +
+  panel.innerHTML=inbound.data.map(message=>`<p><b>Received</b> · ${fmt(message.received_at)} · ${esc(message.body || message.media_type || "Unsupported message")}
+    ${message.media_type?`<button class="btn sm" data-media="${esc(message.inbox_key)}">Download attachment</button>`:""}</p>`).join("")+(history.data.map(message=>`<p>${esc(message.crm_message_templates?.template_name || "Template")} · ${esc(message.state)} · ${fmt(message.scheduled_at)}</p>`).join("") || "<p>No provider messages recorded.</p>") +
     `<form id="messageForm"><label>Approved template<select name="template" required><option value="">Choose template</option>
       ${templates.data.map(t=>`<option value="${esc(t.id)}">${esc(t.template_name)} (${esc(t.language)})</option>`).join("")}</select></label>
       <label>Schedule (IST, optional)<input type="datetime-local" name="schedule"></label>
@@ -1024,7 +1105,7 @@ $("remindBtn").onclick = async () => {
 // ------------------------------------------------------------ events
 document.addEventListener("click", async (e) => {
   if (e.target.closest("[data-stop]")) { const a = e.target.closest("[data-stop]"); if (a.textContent === "WA") logActivity(a.closest("[data-open]").dataset.open, "whatsapp", "opened chat", null, false); return; }
-  const t = e.target.closest("[data-tab],[data-go],[data-open],[data-close],[data-outcome],[data-in],[data-voice],[data-claim-next],[data-wa],[data-interest],[data-archive],[data-restore],[data-profile-section],[data-board-page],[data-board-retry],[data-home-page],[data-task-page],[data-hold],[data-enrol],[data-communication],[data-consent],[data-campaign],[data-export-report],[data-archive-page],[data-bulk],[data-report-dimension],[data-directory]");
+  const t = e.target.closest("[data-tab],[data-go],[data-open],[data-close],[data-outcome],[data-in],[data-voice],[data-claim-next],[data-wa],[data-interest],[data-archive],[data-restore],[data-profile-section],[data-board-page],[data-board-retry],[data-home-page],[data-task-page],[data-hold],[data-enrol],[data-communication],[data-resolve],[data-media],[data-consent],[data-campaign],[data-export-report],[data-archive-page],[data-bulk],[data-report-dimension],[data-directory]");
   if (!t) { if (e.target.id === "drawer") closeLead(); return; }
   if (t.dataset.bulk && !t.disabled && isLead()) {
     if (t.dataset.bulk==="import") return importBulk();
@@ -1038,6 +1119,8 @@ document.addEventListener("click", async (e) => {
     return updateBulk();
   }
   if (t.dataset.campaign) return campaignAction(t.dataset.campaign);
+  if (t.dataset.resolve && !t.disabled && S.me.role==="admin") return matchInbox(t);
+  if (t.dataset.media && !t.disabled) return downloadMedia(t);
   if (t.dataset.communication) return loadMessages(t.dataset.communication);
   if (t.dataset.consent && !t.disabled) {
     const id=$("drawer").dataset.id, actor=S.me;
@@ -1112,8 +1195,8 @@ document.addEventListener("click", async (e) => {
   if (t.dataset.open) return openLead(t.dataset.open);
   if (t.dataset.profileSection) return $(t.dataset.profileSection)?.scrollIntoView({block:"start"});
   if (t.dataset.close) return closeLead();
-  if (t.dataset.outcome) { document.querySelectorAll("[data-outcome]").forEach((b) => b.classList.toggle("on", b === t)); const f = $("callForm"); f.dataset.outcome = t.dataset.outcome;
-    const def = { not_answered: "2h", switched_off: "2h", call_back: "tom", connected: "3d", wrong_number: "none", not_interested: "none" }[t.dataset.outcome]; f.next.value = quickTime(def); return; }
+  if (t.dataset.outcome) { document.querySelectorAll("[data-outcome]").forEach((b) => {b.classList.toggle("on", b === t); b.setAttribute("aria-pressed",String(b===t));}); const f = $("callForm"); f.dataset.outcome = t.dataset.outcome;
+    const def = { not_answered: "2h", switched_off: "2h", call_back: "tom", connected: "3d", wrong_number: "none", not_interested: "none" }[t.dataset.outcome]; f.next.value = quickTime(def); saveCallDraft(f); return; }
   if(t.dataset.voice && canUseVoice() && !t.disabled) {
     const form=$("callForm");
     const recognition=new LocalSpeech();
@@ -1123,6 +1206,7 @@ document.addEventListener("click", async (e) => {
       if($("callForm")!==form) return;
       const field=form.elements.note;
       field.value=[field.value.trim(),event.results[0][0].transcript.trim()].filter(Boolean).join(" ").slice(0,field.maxLength);
+      saveCallDraft(form);
     };
     recognition.onerror=()=>toast("Offline dictation is unavailable. You can type the note.");
     recognition.onend=()=>{t.disabled=false;};
@@ -1130,9 +1214,9 @@ document.addEventListener("click", async (e) => {
     catch { t.disabled=false; toast("Offline dictation is unavailable."); }
     return;
   }
-  if (t.dataset.in) { $("callForm").next.value = quickTime(t.dataset.in); return; }
+  if (t.dataset.in) { $("callForm").next.value = quickTime(t.dataset.in); saveCallDraft($("callForm")); return; }
   if (t.dataset.interest) { const f = $("callForm"); const same = f.dataset.interest === t.dataset.interest; f.dataset.interest = same ? "" : t.dataset.interest;
-    f.querySelectorAll("[data-interest]").forEach((b) => b.classList.toggle("on", !same && b === t)); if (!same && t.dataset.interest === "not_interested") f.next.value = ""; return; }
+    f.querySelectorAll("[data-interest]").forEach((b) => {b.classList.toggle("on", !same && b === t);b.setAttribute("aria-pressed",String(!same && b===t));}); if (!same && t.dataset.interest === "not_interested") f.next.value = ""; saveCallDraft(f); return; }
   if (t.dataset.archive || t.dataset.restore) {
     if (S.me?.role !== "admin" || t.disabled) return;
     const archive = Boolean(t.dataset.archive), id = t.dataset.archive || t.dataset.restore;
@@ -1188,6 +1272,22 @@ async function logActivity(id, kind, outcome, note, reopen) {
 }
 document.addEventListener("submit", async (e) => {
   const f = e.target; const id = $("drawer").dataset.id;
+  if(f.matches(".resolveInbox")) {
+    e.preventDefault();
+    if(S.me.role!=="admin" || !f.isConnected) return;
+    const button=f.querySelector("button[type=submit]"), actor=S.me;
+    if(button.disabled) return;
+    button.disabled=true;
+    try {
+      const {data,error}=await sb.rpc("crm_resolve_inbound",{p_message:f.dataset.message,p_admission:f.elements.lead.value});
+      if(actor!==S.me) return;
+      if(error) return toast(error.message);
+      toast(data?"Message linked.":"Message is already linked.");
+      if(S.tab==="inbox") await loadInbox();
+    } catch {toast("Could not confirm the link. Retry with the same enquiry.");}
+    finally {button.disabled=false;}
+    return;
+  }
   if(f.id==="campaignForm") { e.preventDefault(); return runCampaign(f,e.submitter); }
   if(f.id==="bulkAssignForm") { e.preventDefault(); return bulkAssign(f); }
   if(f.id==="messageForm") {
@@ -1228,6 +1328,7 @@ document.addEventListener("submit", async (e) => {
     try {
       const {data,error}=await sb.rpc("crm_complete_followup",{p_id:f.dataset.taskId,p_next:f.elements.next.value?fromLocal(f.elements.next.value):null});
       if (error) return toast(error.message);
+      if (data) draftStore.delete("task:"+f.dataset.taskId);
       toast(data?"Task completed":"Task already changed. Refreshing results.");
       await load();
       if (S.tab==="tasks") await loadTasks();
@@ -1290,15 +1391,20 @@ document.addEventListener("submit", async (e) => {
     if (!id || f.dataset.saving) return;
     const payload = {p_admission_id:id,p_outcome:f.dataset.outcome,p_note:f.note.value.trim() || null,p_interest:interest || null,p_next:f.next.value ? fromLocal(f.next.value) : null,p_lost:lost};
     const signature = JSON.stringify(payload);
-    if (f.dataset.requestSignature !== signature) {
-      f.dataset.requestId = crypto.randomUUID();
-      f.dataset.requestSignature = signature;
-    }
+    const actor=S.me;
+    saveCallDraft(f);
+    const pending=draftStore.get("call:"+id) || {};
+    const requestId=pending.signature===signature?pending.requestId:crypto.randomUUID();
+    draftStore.set("call:"+id,{...pending,signature,requestId});
     f.dataset.saving = "1";
     const button = f.querySelector("button[type=submit]"); button.disabled = true;
     try {
-      const r = await sb.rpc("crm_save_call_v1",{...payload,p_request_id:f.dataset.requestId});
+      const r = await sb.rpc("crm_save_call_v1",{...payload,p_request_id:requestId});
       if (r.error || !r.data) return toast("Call save could not be confirmed." + (r.error ? " " + r.error.message : ""));
+      if(actor!==S.me) return;
+      const latest=draftStore.get("call:"+id);
+      if(latest?.requestId===requestId && latest.text===pending.text && latest.next===pending.next
+          && latest.outcome===pending.outcome && latest.interest===pending.interest) draftStore.delete("call:"+id);
       toast("Call and follow-up saved"); await refreshAfter(id);
     } catch (_) { toast("Save not confirmed. Retry without changing the form to avoid duplicates."); }
     finally { delete f.dataset.saving; button.disabled = false; }
@@ -1318,8 +1424,18 @@ document.addEventListener("submit", async (e) => {
     const button = f.querySelector("button[type=submit]");
     button.disabled = true;
     try {
-    const r = await sb.from("admissions").update(patch).eq("id", id).is("archived_at", null).select("id").single();
-    if (r.error) return toast(r.error.message);
+    const revision=$("drawer").dataset.revision, actor=S.me;
+    const signature=JSON.stringify({revision,patch});
+    let pending=draftStore.get("edit:"+id);
+    if(pending?.signature!==signature) {
+      pending={signature,requestId:crypto.randomUUID()};
+      draftStore.set("edit:"+id,pending);
+    }
+    const r=await sb.rpc("crm_save_details_retry",{p_request:pending.requestId,p_id:id,p_revision:revision,p_patch:patch});
+    if(actor!==S.me) return;
+    if(r.error) return toast(r.error.message);
+    if(!r.data) return toast("The enquiry changed. Reopen it to review the latest details before saving.");
+    draftStore.delete("edit:"+id);
     toast("Details saved"); await refreshAfter(id);
     } catch { toast("Could not confirm save. Your input is still available."); }
     finally { delete f.dataset.saving; button.disabled = false; }
@@ -1340,28 +1456,39 @@ document.addEventListener("submit", async (e) => {
     f.dataset.saving = "1";
     const button = f.querySelector("button[type=submit]"); if (button) button.disabled = true;
     try {
-      const matches = await sb.rpc("crm_phone_in_use", { p_phone: row.phone });
-      if (matches.error) {
-        f.querySelector("#addErr").textContent = "Duplicate check failed: " + matches.error.message;
-        return;
+      const signature=JSON.stringify(row);
+      let pending=draftStore.get("new-enquiry");
+      if(pending?.signature!==signature) {
+        const matches=await sb.rpc("crm_phone_in_use",{p_phone:row.phone});
+        if(matches.error) { f.querySelector("#addErr").textContent=matches.error.message; return; }
+        if(!$("view").contains(f)) return;
+        if(matches.data && !confirm("This mobile is linked to an existing enquiry. Continue only for a different student.")) return;
+        pending={signature,requestId:crypto.randomUUID()};
+        draftStore.set("new-enquiry",pending);
       }
-      if (!$("view").contains(f)) return;
-      if (matches.data && !confirm("This mobile is linked to an existing enquiry. Continue only if this enquiry is for a different student.")) return;
-      const r = await sb.from("admissions").insert(row).select("id").single();
-      if (r.error || !r.data) { f.querySelector("#addErr").textContent = r.error?.message || "Save could not be confirmed."; return; }
+      const actor=S.me;
+      const r=await sb.rpc("crm_save_enquiry_retry",{p_request:pending.requestId,p_record:row});
+      if(actor!==S.me) return;
+      if(r.error || !r.data) { f.querySelector("#addErr").textContent=r.error?.message || "Save could not be confirmed."; return; }
+      draftStore.delete("new-enquiry");
       toast("Enquiry added");
-      if ($("view").contains(f)) { f.reset(); await openLead(r.data.id); }
-    } catch (_) { f.querySelector("#addErr").textContent = "Could not confirm save. Check existing enquiries before retrying."; }
+      if($("view").contains(f)) { f.reset(); await openLead(r.data); }
+    } catch (_) { f.querySelector("#addErr").textContent = "Could not confirm save. Retry with the same details."; }
     finally { delete f.dataset.saving; if (button) button.disabled = false; }
     return;
   }
 });
 document.addEventListener("input", (e) => {
+  if(e.target.form?.id==="callForm") saveCallDraft(e.target.form);
+  if(e.target.form?.matches(".taskComplete")) draftStore.set("task:"+e.target.form.dataset.taskId,{next:e.target.value});
   if (e.target.form?.id === "noteForm" && $("drawer").contains(e.target)) {
     noteDrafts.set($("drawer").dataset.id, { text: e.target.value });
   }
   if(e.target.dataset?.f==="q"){S.f.q=e.target.value; ++directory.seq; clearTimeout(directoryTimer); directoryTimer=setTimeout(()=>{if(S.me&&S.tab==="all")loadDirectory(true);},350);} });
-document.addEventListener("change", (e) => { const k = e.target.dataset?.f; if (k && k !== "q") { S.f[k] = e.target.value; loadDirectory(true); } });
+document.addEventListener("change", (e) => {
+  if(e.target.form?.id==="callForm") saveCallDraft(e.target.form);
+  if(e.target.form?.matches(".taskComplete")) draftStore.set("task:"+e.target.form.dataset.taskId,{next:e.target.value});
+  const k = e.target.dataset?.f; if (k && k !== "q") { S.f[k] = e.target.value; loadDirectory(true); } });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeLead(); });
 </script>
 </body>

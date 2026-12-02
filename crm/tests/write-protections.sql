@@ -308,3 +308,66 @@ do $$ begin
   end;
 end $$;
 rollback;
+
+\ir ../write-retries.sql
+\ir ../inbox-resolution.sql
+\ir ../reminder-scheduler.sql
+
+begin;
+insert into staff_designations values('00000000-0000-4000-8000-000000000071','Admission Counsellor',true);
+insert into staff_members(id,designation_id,full_name,is_active,user_id) values
+ ('00000000-0000-4000-8000-000000000072','00000000-0000-4000-8000-000000000071','Synthetic active',true,'00000000-0000-4000-8000-000000000073'),
+ ('00000000-0000-4000-8000-000000000074','00000000-0000-4000-8000-000000000071','Synthetic unavailable',false,'00000000-0000-4000-8000-000000000075');
+set local role authenticated;
+set crm_test.role='admin';
+set crm_test.actor='00000000-0000-4000-8000-000000000079';
+do $$
+declare
+  req uuid:='00000000-0000-4000-8000-000000000076';
+  lead uuid;
+  record jsonb:='{"student_name":"Synthetic Retry","phone":"0000000077","source":"other","priority":"normal"}';
+begin
+  lead:=crm_save_enquiry_retry(req,record);
+  assert lead=crm_save_enquiry_retry(req,record), 'Lost-response retry must return the existing enquiry';
+  assert (select count(*) from admissions where student_name='Synthetic Retry')=1;
+  begin
+    update admissions set assigned_to='00000000-0000-4000-8000-000000000074' where id=lead;
+    raise exception 'Unavailable counsellor was accepted';
+  exception when invalid_parameter_value then null;
+  end;
+  perform crm_save_enquiry_retry(gen_random_uuid(),record||'{"student_name":"Synthetic Sibling"}'::jsonb);
+end;
+$$;
+reset role;
+set local role service_role;
+select crm_record_inbound('synthetic-unmatched','910000000077','Synthetic reply','image','123456');
+reset role;
+set local role authenticated;
+do $$
+declare
+  message uuid;
+  lead uuid;
+begin
+  select inbox_key into message from crm_message_inbound where admission_id is null;
+  assert message is not null;
+  assert (select count(*) from crm_inbound_candidates(message))=2;
+  select id into lead from admissions where student_name='Synthetic Retry';
+  assert crm_resolve_inbound(message,lead);
+  assert not crm_resolve_inbound(message,lead);
+  begin
+    perform crm_media_for_actor(message,auth.uid(),'admin',null);
+    raise exception 'Browser role could read provider media ID';
+  exception when insufficient_privilege then null;
+  end;
+end;
+$$;
+reset role;
+do $$
+declare message uuid;
+begin
+  select inbox_key into message from crm_message_inbound;
+  assert crm_media_for_actor(message,gen_random_uuid(),'counsellor',gen_random_uuid()) is null;
+  assert crm_media_for_actor(message,gen_random_uuid(),'counsellor','00000000-0000-4000-8000-000000000072')='123456';
+end;
+$$;
+rollback;

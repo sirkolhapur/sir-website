@@ -53,3 +53,13 @@ On staging, run the actual browser and auth flows for an admin, lead, two counse
 ## Rollback
 
 Pause scheduled workers and disable live integrations first. Revert the frontend and restore the captured definitions and policies for the original assignment, Reception and SAGE functions, then reverse the remaining trigger and grant changes with the database owner. Identify and reactivate held leads through the CRM before removing the hold trigger. Preserve audit, import, task, claim, enrolment, reminder and message records for reconciliation. Keep completed deliveries and confirmation timestamps. Reconcile any processed provider events and uncertain sends before re-enabling a worker.
+
+## Remaining-gap migrations and scheduler
+
+On a database with migrations 1–23 already applied, run `crm/write-retries.sql` and then `crm/inbox-resolution.sql` before publishing the updated CRM frontend. Fresh installations apply the same two scripts immediately after migration 23. The assignment guard runs before the existing admission insert sanitizer and automatic assignment trigger. This requires the currently deployed role helper, the staff candidate predicate from migration 16, and the existing `updated_at` trigger on admissions for optimistic CRM edits. Reception updates must continue to omit `assigned_to`. The inbox migration requires the inbound table, phone normalizer and the existing Supabase `service_role`.
+
+Deploy `crm-media` only in isolated staging, with the exact `CRM_MEDIA_ORIGIN`, the existing Meta server secrets and phone number ID. Verify the Meta download host and the 10 MB cap against a mock. The gateway verifies the calling Supabase user and CRM role before resolving the provider media ID. Roll back the client before disabling new RPCs. Retain inbox resolution history and submission receipts.
+
+For a credential-free scheduler preflight, run `psql -X -v ON_ERROR_STOP=1 -f crm/reminder-scheduler.sql`. It reports availability of pg_cron, pg_net and Vault without scheduling anything. On isolated staging only, create Vault entries `crm_reminder_staging_url` and `crm_reminder_scheduler_secret`, using a strong token matching the Edge function setting. Point staging notifications at a mock. Configure the Edge gateway to allow its dedicated scheduler bearer authentication. Then run the same script with `-v crm_activate_scheduler=true`. Record cron run status and pg_net HTTP status. Release requires a successful mocked notification plus duplicate and cancellation checks. To disable this staging job, run `select cron.unschedule('sir-crm-reminders-staging');`.
+
+Use the [staging acceptance record](STAGING-ACCEPTANCE.md) to record results.
