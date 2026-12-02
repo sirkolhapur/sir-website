@@ -312,7 +312,7 @@ async function openLead(id) {
       ${isLead() ? `<label>Counsellor<select name="assigned_to"><option value="">Unassigned</option>${S.counsellors.map((c) => `<option value="${esc(c.id)}"${c.id === l.assigned_to ? " selected" : ""}>${esc(c.full_name)} (${c.open_leads} open)</option>`).join("")}</select></label>` : ""}
       <label style="grid-column:1/-1">Add a note<input name="note" maxlength="2000" placeholder="Optional note for the timeline"></label></div>
       <button class="btn gold" type="submit" style="margin-top:10px">Save</button></form>
-    ${S.me.role === "admin" ? `<button class="btn sm danger" data-delete="${esc(l.id)}">Delete this enquiry (test / duplicate)</button>` : ""}</div>`;
+    ${S.me.role === "admin" ? `<small>Permanent deletion disabled. Archive and restore are being prepared.</small>` : ""}</div>`;
   d.dataset.id = id;
 }
 function evTitle(a) {
@@ -411,7 +411,7 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("mess
 // ------------------------------------------------------------ events
 document.addEventListener("click", async (e) => {
   if (e.target.closest("[data-stop]")) { const a = e.target.closest("[data-stop]"); if (a.textContent === "WA") logActivity(a.closest("[data-open]").dataset.open, "whatsapp", "opened chat", null, false); return; }
-  const t = e.target.closest("[data-tab],[data-go],[data-open],[data-close],[data-outcome],[data-in],[data-pick],[data-wa],[data-interest],[data-delete]");
+  const t = e.target.closest("[data-tab],[data-go],[data-open],[data-close],[data-outcome],[data-in],[data-pick],[data-wa],[data-interest]");
   if (!t) { if (e.target.id === "drawer") $("drawer").classList.add("hide"); return; }
   if (t.dataset.tab) { S.tab = t.dataset.tab; return paint(); }
   if (t.dataset.go) { S.tab = t.dataset.go; if (t.dataset.go === "all") S.f.stage = "open"; return paint(); }
@@ -422,9 +422,6 @@ document.addEventListener("click", async (e) => {
   if (t.dataset.in) { $("callForm").next.value = quickTime(t.dataset.in); return; }
   if (t.dataset.interest) { const f = $("callForm"); const same = f.dataset.interest === t.dataset.interest; f.dataset.interest = same ? "" : t.dataset.interest;
     f.querySelectorAll("[data-interest]").forEach((b) => b.classList.toggle("on", !same && b === t)); if (!same && t.dataset.interest === "not_interested") f.next.value = ""; return; }
-  if (t.dataset.delete) { const l = S.leads.find((x) => x.id === t.dataset.delete); if (!l || !confirm(`Delete the enquiry of ${l.student_name} (${l.phone})? Its notes and timeline are deleted too. This cannot be undone.`)) return;
-    const r = await sb.from("admissions").delete().eq("id", l.id).select("id"); if (r.error || !r.data?.length) return toast(r.error?.message || "Not deleted.");
-    $("drawer").classList.add("hide"); toast("Enquiry deleted"); return refreshAfter(); }
   if (t.dataset.pick) { const r = await sb.from("admissions").update({ assigned_to: S.me.staff_id }).eq("id", t.dataset.pick); if (r.error) return toast(r.error.message); toast("Enquiry is yours now"); return refreshAfter(t.dataset.pick); }
   if (t.dataset.wa) { logActivity($("drawer").dataset.id, "whatsapp", t.dataset.wa, null, true); }
 });
