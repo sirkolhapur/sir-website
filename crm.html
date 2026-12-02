@@ -133,7 +133,7 @@ const OUTCOMES = [["connected", "Connected"], ["call_back", "Call back later"], 
 const INTEREST = [["interested", "Interested"], ["maybe", "Thinking / maybe"], ["not_interested", "Not interested"]];
 const INT = Object.fromEntries(INTEREST);
 const LOST = ["Fees too high", "Distance / location", "Joined another institute", "Batch timing", "Not serious / just enquiry", "Will join next year", "Other"];
-const S = { me: null, leads: [], counsellors: [], tab: "today", f: { stage: "open", source: "", interest: "", who: "", q: "" }, hasInterest: false };
+const S = { me: null, leads: [], archived: [], archiveError: "", counsellors: [], tab: "today", f: { stage: "open", source: "", interest: "", who: "", q: "" }, hasInterest: false };
 
 function toast(m) { const t = $("toast"); t.textContent = m; t.classList.remove("hide"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.add("hide"), 3000); }
 const fmt = (v) => v ? new Date(v).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "—";
@@ -163,17 +163,22 @@ $("loginForm").addEventListener("submit", async (e) => {
   if (error) return showLogin("Wrong Login ID or password.");
   $("loginPassword").value = ""; enter();
 });
-$("logoutBtn").onclick = async () => { stopReminders(); await sb.auth.signOut(); S.me = null; S.leads = []; $("view").innerHTML = ""; $("drawer").innerHTML = ""; $("drawer").classList.add("hide"); showLogin(); };
+$("logoutBtn").onclick = async () => { stopReminders(); await sb.auth.signOut(); S.me = null; S.leads = []; S.archived = []; S.archiveError = ""; S.tab = "today"; $("view").innerHTML = ""; $("drawer").innerHTML = ""; $("drawer").classList.add("hide"); showLogin(); };
 sb.auth.getSession().then(({ data }) => { if (data?.session) enter(); });
 
 // ------------------------------------------------------------- data
 async function load() {
   const [l, c] = await Promise.all([
-    sb.from("admissions").select("*").order("created_at", { ascending: false }).limit(2000),
+    sb.from("admissions").select("*").is("archived_at",null).order("created_at", { ascending: false }).limit(2000),
     sb.rpc("crm_counsellors"),
   ]);
   if (l.error) toast("Could not load enquiries: " + l.error.message); else S.leads = l.data || [];   // keep the last list on a failed refresh
   S.counsellors = c.data || [];
+  S.archived = []; S.archiveError = "";
+  if (S.me?.role === "admin") {
+    const ar = await sb.from("admissions").select("id,student_name,phone,status,archived_at,archive_reason").not("archived_at","is",null).order("archived_at",{ascending:false}).limit(200);
+    if (ar.error) S.archiveError = ar.error.message; else S.archived = ar.data || [];
+  }
   // The interest columns arrive with the database update; hide the controls until then.
   if (S.leads.length) S.hasInterest = "interest" in S.leads[0];
 }
@@ -193,8 +198,14 @@ function paint() {
     ["Admitted this month", admitted.length, "ok", "reports"],
   ].map(([l, v, t, go]) => `<div class="kpi ${t}" data-go="${go}"><span>${l}</span><b>${v}</b></div>`).join("");
   const tabs = [["today", "Today"], ["all", "All enquiries"], ["board", "Board"], ["add", "+ Add enquiry"], ["reports", "Reports"], ["script", "Call script"]];
+  if (S.me.role === "admin") tabs.push(["archive","Archived"]);
+  else if (S.tab === "archive") S.tab = "today";
   $("tabs").innerHTML = tabs.map(([id, l]) => `<button class="tab${S.tab === id ? " on" : ""}" data-tab="${id}">${l}</button>`).join("");
-  $("view").innerHTML = ({ today: vToday, all: vAll, board: vBoard, add: vAdd, reports: vReports, script: vScript })[S.tab]();
+  $("view").innerHTML = ({ today: vToday, all: vAll, board: vBoard, add: vAdd, reports: vReports, script: vScript, archive: vArchive })[S.tab]();
+}
+function vArchive() {
+  if (S.me.role !== "admin") return "";
+  return `<div class="card"><h3>Archived enquiries</h3><small>Latest 200 archived enquiries. Restore preserves the original stage and follow-up.</small>${S.archiveError ? `<p>${esc(S.archiveError)}</p>` : S.archived.length ? S.archived.map(l => `<div class="lead"><div><b>${esc(l.student_name)}</b><small>${esc(l.phone)} · ${esc(STAGE[l.status] || l.status)}</small><small>${esc(fmt(l.archived_at))} · ${esc(l.archive_reason)}</small></div><button class="btn sm" data-restore="${esc(l.id)}">Restore</button></div>`).join("") : '<p>No archived enquiries.</p>'}</div>`;
 }
 function row(l) {
   const fu = l.next_follow_up_at ? `<span class="${overdue(l) ? "over" : isToday(l.next_follow_up_at) ? "due" : ""}">${overdue(l) ? "Overdue · " : ""}${fmt(l.next_follow_up_at)}</span>` : "no follow-up set";
@@ -312,7 +323,7 @@ async function openLead(id) {
       ${isLead() ? `<label>Counsellor<select name="assigned_to"><option value="">Unassigned</option>${S.counsellors.map((c) => `<option value="${esc(c.id)}"${c.id === l.assigned_to ? " selected" : ""}>${esc(c.full_name)} (${c.open_leads} open)</option>`).join("")}</select></label>` : ""}
       <label style="grid-column:1/-1">Add a note<input name="note" maxlength="2000" placeholder="Optional note for the timeline"></label></div>
       <button class="btn gold" type="submit" style="margin-top:10px">Save</button></form>
-    ${S.me.role === "admin" ? `<small>Permanent deletion disabled. Archive and restore are being prepared.</small>` : ""}</div>`;
+    ${S.me.role === "admin" ? `<button class="btn sm danger" data-archive="${esc(l.id)}" ${l.status === "approved" ? "disabled" : ""}>Archive enquiry</button>` : ""}</div>`;
   d.dataset.id = id;
 }
 function evTitle(a) {
@@ -411,7 +422,7 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("mess
 // ------------------------------------------------------------ events
 document.addEventListener("click", async (e) => {
   if (e.target.closest("[data-stop]")) { const a = e.target.closest("[data-stop]"); if (a.textContent === "WA") logActivity(a.closest("[data-open]").dataset.open, "whatsapp", "opened chat", null, false); return; }
-  const t = e.target.closest("[data-tab],[data-go],[data-open],[data-close],[data-outcome],[data-in],[data-pick],[data-wa],[data-interest]");
+  const t = e.target.closest("[data-tab],[data-go],[data-open],[data-close],[data-outcome],[data-in],[data-pick],[data-wa],[data-interest],[data-archive],[data-restore]");
   if (!t) { if (e.target.id === "drawer") $("drawer").classList.add("hide"); return; }
   if (t.dataset.tab) { S.tab = t.dataset.tab; return paint(); }
   if (t.dataset.go) { S.tab = t.dataset.go; if (t.dataset.go === "all") S.f.stage = "open"; return paint(); }
@@ -422,6 +433,22 @@ document.addEventListener("click", async (e) => {
   if (t.dataset.in) { $("callForm").next.value = quickTime(t.dataset.in); return; }
   if (t.dataset.interest) { const f = $("callForm"); const same = f.dataset.interest === t.dataset.interest; f.dataset.interest = same ? "" : t.dataset.interest;
     f.querySelectorAll("[data-interest]").forEach((b) => b.classList.toggle("on", !same && b === t)); if (!same && t.dataset.interest === "not_interested") f.next.value = ""; return; }
+  if (t.dataset.archive || t.dataset.restore) {
+    if (S.me?.role !== "admin" || t.disabled) return;
+    const archive = Boolean(t.dataset.archive), id = t.dataset.archive || t.dataset.restore;
+    const reason = prompt(archive ? "Archive reason (required):" : "Restore reason (required):");
+    if (!reason?.trim() || reason.trim().length > 500) return;
+    t.disabled = true;
+    try {
+      const r = await sb.rpc("crm_set_archive_v1",{p_id:id,p_archive:archive,p_reason:reason.trim()});
+      if (r.error) return toast(r.error.message);
+      $("drawer").classList.add("hide");
+      toast(archive ? "Enquiry archived" : "Enquiry restored");
+      await refreshAfter();
+    } catch (_) { toast("Action not confirmed. Refresh before retrying."); }
+    finally { t.disabled = false; }
+    return;
+  }
   if (t.dataset.pick) { const r = await sb.from("admissions").update({ assigned_to: S.me.staff_id }).eq("id", t.dataset.pick); if (r.error) return toast(r.error.message); toast("Enquiry is yours now"); return refreshAfter(t.dataset.pick); }
   if (t.dataset.wa) { logActivity($("drawer").dataset.id, "whatsapp", t.dataset.wa, null, true); }
 });
