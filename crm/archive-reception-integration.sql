@@ -11,7 +11,7 @@ $$;
 create or replace function public.sir_reception_save_enquiry(p_record jsonb)
 returns jsonb language plpgsql security definer set search_path = ''
 as $$
-declare v_id uuid; v_row public.admissions; v_status text; v_phone text; v_source text;
+declare v_id uuid; v_row public.admissions; v_status text; v_phone text; v_source text; v_previous_source text;
 begin
  perform public.sir_reception_require();
  v_id:=nullif(p_record->>'id','')::uuid;
@@ -32,12 +32,15 @@ begin
    end if;
    -- Existing BEFORE INSERT guard sanitizes non-CRM actors and applies rate limits.
    -- Update after insert preserves the guard and automatic counsellor assignment.
+   v_previous_source:=coalesce(current_setting('sir.crm_reception_source',true),'');
+   perform set_config('sir.crm_reception_source',v_source,true);
    insert into public.admissions(student_name,phone,parent_name,course_interest,message,source)
    values(left(btrim(p_record->>'student_name'),120),v_phone,
      nullif(left(btrim(coalesce(p_record->>'parent_name','')),120),''),
      nullif(left(btrim(coalesce(p_record->>'course_interest','')),120),''),
      nullif(left(btrim(coalesce(p_record->>'message','')),2000),''),
      'website') returning * into v_row;
+   perform set_config('sir.crm_reception_source',v_previous_source,true);
    update public.admissions set source=v_source,
      next_follow_up_at=nullif(p_record->>'next_follow_up_at','')::timestamptz
    where id=v_row.id returning * into v_row;

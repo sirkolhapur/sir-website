@@ -1,6 +1,6 @@
 # CRM staging and rollback
 
-Apply these scripts in order to a staging copy of the existing Supabase schema. Use the normal database owner for migrations. The existing CRM role helpers, admissions and activity tables, and Reception functions are prerequisites.
+Use an isolated Supabase staging project with synthetic users and records. Apply the scripts in order with the database owner. Capture the original functions, triggers, grants and RLS policies before applying anything. Existing admissions, staff, student, SAGE registration and Reception schema and helpers are prerequisites.
 
 1. `crm/archive-restore.sql`
 2. `crm/archive-reception-integration.sql`
@@ -9,17 +9,47 @@ Apply these scripts in order to a staging copy of the existing Supabase schema. 
 5. `crm/duplicate-phone-check.sql`
 6. `crm/write-protections.sql`
 7. `crm/confirmation-and-counts.sql` (supersedes `crm/dashboard-counts.sql`)
-8. `crm/report-summary.sql`
-9. `crm/followup-tasks.sql`
-10. `crm/admission-roles-and-audit.sql`
-11. `crm/bulk-import.sql`
-12. `crm/restricted-claim.sql`
-13. `crm/directory-preview.sql`
+8. `crm/management-access.sql`
+9. `crm/report-summary.sql`
+10. `crm/followup-tasks.sql`
+11. `crm/admission-roles-and-audit.sql`
+12. `crm/bulk-import.sql`
+13. `crm/restricted-claim.sql`
+14. `crm/directory-preview.sql`
+15. `crm/journey-hold.sql`
+16. `crm/smart-assignment.sql`
+17. `crm/report-export.sql`
+18. `crm/reminders.sql`
+19. `crm/message-queue.sql`
+20. `crm/message-worker.sql`
+21. `crm/enrolment-link.sql`
+22. `crm/sage-compatibility.sql`
+23. `crm/message-inbox.sql`
 
-Take a schema snapshot and confirm backups before applying. Verify the staging owner of the archive RPC, exposed grants, and the complete pre-existing RLS and trigger definitions. Test Reception stage changes, anonymous website enquiries, SAGE synchronization and enrolment with synthetic accounts. Existing approved records without a reliable event retain a null confirmation date. Task backfill creates pending items from the existing schedule without inferring historical completions.
+Apply the new scripts once. For a baseline already installed, refresh modified Reception and report SQL before releasing the frontend. Confirm that the original `trg_admissions_guard`, the replaced `trg_crm_admission_insert`, and the existing audit trigger fire in order. Unknown historical confirmation dates stay null. The enrolment link only accepts an existing active student UID with matching name and mobile. Existing enrolment and account creation stay in the student system.
 
-Run the synthetic database regression suite on a separate empty disposable database using `psql -X -v ON_ERROR_STOP=1 -f crm/tests/write-protections.sql`. The fixture deliberately grants broad table write permissions to exercise the trigger restrictions. Run end-to-end tests separately under the real staging policies.
+## Activation
 
-For application rollback, revert the CRM frontend first and retain the additive schema and audit history. If a database rollback is required, restore affected function and trigger definitions from the recorded schema snapshot in reverse order. Remove the new task sync, admission audit, role guard, confirmation, duplicate and archived-activity triggers as applicable within one maintenance transaction. Restore the previous archive guard and archive RPC together. Remove the new restrictive counsellor read policies if reverting the claim flow. Retain the audit, claim, import and task tables and confirmation values for reconciliation with any writes recorded since deployment. Do not reapply the legacy dashboard script while the new frontend is in use.
+- **Management** — Grant reports-only access by inserting the approved active staff ID into `crm_management_access`. The CRM uses the same staff login. Test that this identity cannot open a student profile, modify records, or call write RPCs.
+- **Assignment** — Admins configure `crm_assignment_rules` and `crm_assignment_leave` through the authenticated Data API. Lower numeric priority wins, with rule ID as a tie-breaker. Verify candidate configuration before enabling automatic assignment. Reception passes its actual source to the assignment trigger while retaining its public insert guard.
+- **WhatsApp** — Deploy `crm-whatsapp` to staging with the endpoint’s own verification enabled through `CRM_META_APP_SECRET`, `CRM_META_VERIFY_TOKEN` and `CRM_MESSAGE_SCHEDULER_SECRET`. Supabase gateway JWT verification must be disabled for this endpoint because Meta sends signed webhook requests rather than Supabase JWTs. Set `CRM_META_GRAPH_VERSION`, `CRM_META_PHONE_NUMBER_ID`, and `CRM_META_ACCESS_TOKEN` in server secrets. Add only provider-approved names and language codes to `crm_message_templates`. Keep `CRM_META_ENABLED` disabled in local tests. Register the signed webhook and schedule authenticated POSTs from the server scheduler only after end-to-end staging acceptance. Ambiguous sends enter `unknown` for reconciliation. Retries are limited to provider rate-limit rejections to avoid duplicate delivery. Existing AiSensy workflows use their original paths. Unmatched or shared-number inbound records remain admin-only. Media references are stored for supported inbound types.
+- **Reminders** — Deploy `crm-reminders` and schedule a POST every five minutes through the supported server scheduler. Store `CRM_REMINDER_SCHEDULER_SECRET`, `CRM_NOTIFICATION_URL` and `CRM_NOTIFICATION_TOKEN` in server secrets. Configure optional `CRM_REMINDER_ADVANCE_MINUTES` and `CRM_REMINDER_OVERDUE_MINUTES`. The notification endpoint must route by staff ID, enforce employee authorization, and deduplicate by `Idempotency-Key`. The lock-screen payload contains generic text. Keep gateway JWT verification enabled if using an authorized scheduler JWT in addition to the scheduler secret, or configure the endpoint to use its own required bearer secret.
+- **Analytics** — Deploy `crm-analytics` with `CRM_GA4_API_SECRET` for the existing SIR stream and set `CRM_ANALYTICS_ORIGIN` to the exact staging origin. Confirm that the outgoing event contains only a random per-event client ID and an allowlisted feature name. Validate against a test property or a mocked collection endpoint before live activation.
 
-11. Apply crm/bulk-import.sql after the admission role and audit migration. Keep import history during rollback.
+Provider references: [Meta WhatsApp Cloud API](https://developers.facebook.com/documentation/business-messaging/whatsapp/overview) and [GA4 Measurement Protocol](https://developers.google.com/analytics/devguides/collection/protocol/ga4/reference).
+
+## Acceptance checks
+
+Run the repository checks against a fresh disposable database and local Node runtime:
+
+```powershell
+$env:PGOPTIONS = '-c statement_timeout=25000 -c lock_timeout=3000'
+psql -X -v ON_ERROR_STOP=1 -f crm/tests/write-protections.sql
+node --test crm/tests/communication.test.mjs crm/tests/final-sprint.test.mjs
+```
+
+On staging, run the actual browser and auth flows for an admin, lead, two counsellors, receptionist and reports-only manager. Submit synthetic website, Reception and SAGE sibling enquiries. Verify source-rule assignment, replays and existing links, archiving and restoration, hold and reactivation, task history, confirmation and enrolment linkage. Check admin pipeline changes and report export scopes. Submit a message through a mocked proxy and signed events through the webhook. Verify duplicate and out-of-order events, then complete and archive reminder tasks before the next scheduler cycle. Verify the signed provider integration and gateway settings separately. Keep staging SMS, WhatsApp and notification endpoints pointed at mocks throughout acceptance.
+
+## Rollback
+
+Pause scheduled workers and disable live integrations first. Revert the frontend and restore the captured definitions and policies for the original assignment, Reception and SAGE functions, then reverse the remaining trigger and grant changes with the database owner. Identify and reactivate held leads through the CRM before removing the hold trigger. Preserve audit, import, task, claim, enrolment, reminder and message records for reconciliation. Keep completed deliveries and confirmation timestamps. Reconcile any processed provider events and uncertain sends before re-enabling a worker.

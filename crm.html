@@ -114,6 +114,9 @@ header .btn,#toast{color:white}
 #homeSearch label{flex:1}
 .pager{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .journey{padding-left:24px;line-height:1.8}
+.check{display:flex;flex-direction:row;align-items:center;margin:6px 0}.check input{width:auto}
+.journey{list-style:none;padding-left:18px}.journey li{border-left:2px solid #d7dfeb;padding:5px 0 5px 16px;position:relative}.journey li::before{position:absolute;content:"";left:-6px;top:13px;width:10px;height:10px;border-radius:50%;background:#d7dfeb}.journey li.journeyRecorded::before{background:#32745d}.journey li[aria-current="step"]::before{background:#eab64f}
+.journey li[aria-current="step"]{font-weight:800;color:var(--navy)}
 .journey small{color:var(--green)}
 .profileActions{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
 .historyDay{margin:10px 0;color:var(--muted);font-size:13px}
@@ -182,6 +185,9 @@ const INT = Object.fromEntries(INTEREST);
 const LOST = ["Fees too high", "Distance / location", "Joined another institute", "Batch timing", "Not serious / just enquiry", "Will join next year", "Other"];
 const S = { me: null, leads: [], archived: [], archiveError: "", counsellors: [], tab: "today", f: { stage: "open", source: "", interest: "", who: "", q: "" }, hasInterest: false };
 
+function trackFeature(feature) {
+  if (S.me && sb.functions) void sb.functions.invoke("crm-analytics",{body:{feature}}).catch(()=>{});
+}
 function toast(m) { const t = $("toast"); t.textContent = m; t.classList.remove("hide"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.add("hide"), 3000); }
 const fmt = (v) => v ? new Date(v).toLocaleString("en-IN", { timeZone: IST, day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "—";
 const ago = (v) => { if (!v) return "never"; const m = Math.round((Date.now() - new Date(v)) / 6e4); return m < 60 ? m + " min ago" : m < 1440 ? Math.round(m / 60) + " h ago" : Math.round(m / 1440) + " d ago"; };
@@ -193,16 +199,29 @@ const fromLocal = (v) => new Date(v + "+05:30").toISOString();
 const overdue = (l) => l.next_follow_up_at && new Date(l.next_follow_up_at) < new Date() && OPEN.includes(l.status);
 const nameOf = (id) => S.counsellors.find((c) => c.id === id)?.full_name || (id ? "—" : "Unassigned");
 const isLead = () => S.me && (S.me.role === "lead" || S.me.role === "admin");
+const LocalSpeech = window.SpeechRecognition || window.webkitSpeechRecognition;
+const canUseVoice = () => Boolean(LocalSpeech && "processLocally" in LocalSpeech.prototype);
 
 // ------------------------------------------------------------- auth
 function showLogin(msg) { $("appView").classList.add("hide"); $("loginView").classList.remove("hide"); if (msg) { $("loginErr").textContent = msg; $("loginErr").classList.remove("hide"); } }
 async function enter() {
   const { data, error } = await sb.rpc("crm_whoami");
   if (error) { await sb.auth.signOut(); return showLogin("CRM is not set up yet (database update pending). Ask the admin."); }
-  if (!data) { await sb.auth.signOut(); return showLogin("This login is not an Admission Counsellor / counselling team account. Ask the admin to set your designation."); }
+  if (!data) {
+    const access=await sb.rpc("crm_reporting_access");
+    if(access.data===true) {
+      S.me={role:"management",full_name:"Management"};
+      S.tab="reports";
+      $("meName").textContent="Management"; $("meRole").textContent="Analytics access";
+      $("loginView").classList.add("hide"); $("appView").classList.remove("hide");
+      return loadReport();
+    }
+    await sb.auth.signOut(); return showLogin("This login does not have CRM access.");
+  }
   S.me = data;
   $("meName").textContent = data.full_name; $("meRole").textContent = data.designation || (data.role === "admin" ? "Admin" : data.role);
   $("loginView").classList.add("hide"); $("appView").classList.remove("hide");
+  $("kpis").classList.remove("hide"); $("tabs").classList.remove("hide");
   await load(); paint(); startReminders();
 }
 $("loginForm").addEventListener("submit", async (e) => {
@@ -213,7 +232,7 @@ $("loginForm").addEventListener("submit", async (e) => {
   if (error) return showLogin("Wrong Login ID or password.");
   $("loginPassword").value = ""; enter();
 });
-$("logoutBtn").onclick = async () => { stopReminders(); await sb.auth.signOut(); S.me = null; homePages.clear(); boardPages.clear(); boardData.clear(); S.home=null; archivePage=0; report.data=null; Object.assign(bulk,{entries:[],batch:null,message:"",busy:false}); closeLead(); noteDrafts.clear(); ++directory.seq; clearTimeout(directoryTimer); directory.rows=[]; directory.total=0; S.leads = []; S.archived = []; S.archiveError = ""; S.tab = "today"; $("view").innerHTML = ""; $("drawer").innerHTML = ""; $("drawer").classList.add("hide"); showLogin(); };
+$("logoutBtn").onclick = async () => { stopReminders(); await sb.auth.signOut(); S.me = null; homePages.clear(); boardPages.clear(); boardData.clear(); S.home=null; inbox.result=null; ++inbox.request; archivePage=0; report.data=null; Object.assign(bulk,{entries:[],batch:null,message:"",busy:false}); closeLead(); noteDrafts.clear(); ++directory.seq; clearTimeout(directoryTimer); directory.rows=[]; directory.total=0; S.leads = []; S.archived = []; S.archiveError = ""; S.tab = "today"; $("view").innerHTML = ""; $("drawer").innerHTML = ""; $("drawer").classList.add("hide"); showLogin(); };
 sb.auth.getSession().then(({ data }) => { if (data?.session) enter(); });
 
 // ------------------------------------------------------------- data
@@ -313,6 +332,11 @@ $("retryRefresh").onclick = async () => {
 
 // ------------------------------------------------------------ views
 function paint() {
+  if(S.me?.role==="management") {
+    $("kpis").classList.add("hide"); $("tabs").classList.add("hide"); $("refreshStatus").hidden=true;
+    $("view").innerHTML=vReports();
+    return;
+  }
   const counts = S.counts || {};
   $("kpis").innerHTML = [
     ["Open enquiries", counts.open, "", "all"], ["Follow-ups today", counts.today, "warn", "tasks"],
@@ -323,24 +347,44 @@ function paint() {
   if (S.me.role !== "admin" && S.tab === "archive") S.tab = "today";
   $("tabs").innerHTML = tabs.map(([id, l]) => `<button class="tab${S.tab === id ? " on" : ""}" data-tab="${id}" ${S.tab===id?'aria-current="page"':""}>${l}</button>`).join("");
   const back = S.tab === "today" ? "" : '<button class="btn sm back" data-tab="today">← Back to Home</button>';
-  $("view").innerHTML = back + ({ today: vToday, tasks: vTasks, all: vAll, board: vBoard, add: vAdd, reports: vReports, script: vScript, archive: vArchive })[S.tab]();
+  $("view").innerHTML = back + ({ today: vToday, tasks: vTasks, all: vAll, board: vBoard, add: vAdd, reports: vReports, script: vScript, archive: vArchive, inbox: vInbox })[S.tab]();
+}
+const inbox={request:0,result:null};
+async function loadInbox() {
+  const actor=S.me, request=++inbox.request;
+  inbox.result=null;
+  paint();
+  const result=await sb.from("crm_message_inbound").select("admission_id,body,media_type,received_at,admissions(student_name)")
+    .order("received_at",{ascending:false}).limit(50);
+  if(actor!==S.me || request!==inbox.request || S.tab!=="inbox") return;
+  inbox.result=result;
+  paint();
+}
+function vInbox() {
+  if(!inbox.result) return '<p role="status">Loading inbox…</p>';
+  if(inbox.result.error) return '<p role="alert">Could not load the inbox.</p><button class="btn" data-tab="inbox">Retry</button>';
+  return `<section class="card"><h3>WhatsApp inbox</h3><p>Most recent 50 received messages.</p>
+    ${inbox.result.data.map(row=>`<article class="card">
+      ${row.admission_id?`<button class="btn sm" data-open="${esc(row.admission_id)}">${esc(row.admissions?.student_name || "Open enquiry")}</button>`:"<b>Unmatched or shared mobile</b>"}
+      <small>${fmt(row.received_at)}</small><p>${esc(row.body || row.media_type || "Unsupported message")}</p>
+    </article>`).join("") || "<p>No messages received.</p>"}</section>`;
 }
 function vArchive() {
   if (S.me.role !== "admin") return "";
-  return `<div class="card"><h3>Archived enquiries</h3><small>Restore preserves the original stage and follow-up.</small>${S.archiveError ? `<p>${esc(S.archiveError)}</p>` : S.archived.length ? S.archived.map(l => `<div class="lead"><div><b>${esc(l.student_name)}</b><small>${esc(l.phone)} · ${esc(STAGE[l.status] || l.status)}</small><small>${esc(fmt(l.archived_at))} · ${esc(l.archive_reason)}</small></div><button class="btn sm" data-restore="${esc(l.id)}">Restore</button></div>`).join("") : '<p>No archived enquiries on this page.</p>'}${S.archiveError?"":pageControls("archive",archivePage,S.archiveTotal || 0,"archive")}</div>`;
+  return `<div class="card"><h3>Archived enquiries</h3><small>Restore preserves the original stage and follow-up.</small>${S.archiveError ? `<p>${esc(S.archiveError)}</p>` : S.archived.length ? S.archived.map(l => `<div class="lead"><div><b>${esc(l.student_name)}</b><small>${esc(l.phone)} · ${esc(l.crm_held_at ? "On hold" : STAGE[l.status] || l.status)}</small><small>${esc(fmt(l.archived_at))} · ${esc(l.archive_reason)}</small></div><button class="btn sm" data-restore="${esc(l.id)}">Restore</button></div>`).join("") : '<p>No archived enquiries on this page.</p>'}${S.archiveError?"":pageControls("archive",archivePage,S.archiveTotal || 0,"archive")}</div>`;
 }
 function row(l) {
   const fu = l.next_follow_up_at ? `<span class="${overdue(l) ? "over" : isToday(l.next_follow_up_at) ? "due" : ""}">${overdue(l) ? "Overdue · " : ""}${fmt(l.next_follow_up_at)}</span>` : "no follow-up set";
   return `<div class="lead" data-open="${esc(l.id)}"><div><b>${esc(l.student_name)}</b> ${l.priority !== "normal" ? `<span class="pill ${esc(l.priority)}">${esc(l.priority)}</span>` : ""} ${l.interest ? `<span class="pill ${esc(l.interest)}">${esc(INT[l.interest] || l.interest)}</span>` : ""}
     <small>${esc([l.student_class, l.course_interest, SOURCE[l.source]].filter(Boolean).join(" · "))}</small>
     ${l.preview?`<small class="preview">${esc(l.preview.note || evTitle(l.preview))}</small>`:""}</div>
-    <div class="mid"><span class="pill ${esc(l.status)}">${esc(STAGE[l.status] || l.status)}</span><small>Last contact ${ago(l.last_contacted_at)}</small></div>
+    <div class="mid"><span class="pill ${esc(l.status)}">${esc(l.crm_held_at ? "On hold" : STAGE[l.status] || l.status)}</span><small>Last contact ${ago(l.last_contacted_at)}</small></div>
     <div class="mid"><small>Follow-up</small>${fu}${isLead() ? `<small>${esc(nameOf(l.assigned_to))}</small>` : ""}</div>
     <div class="acts">${l.phone ? `<a class="btn sm" href="tel:${esc(l.phone)}" data-stop="1">Call</a><a class="btn sm green" target="_blank" rel="noopener" href="https://wa.me/${esc(phone91(l.phone))}" data-stop="1">WA</a>` : ""}</div></div>`;
 }
 function vToday() {
   return `<div class="card"><h2>Hello, ${esc(S.me.full_name)}</h2><form id="homeSearch"><label>Find a student<input name="query" placeholder="Student, parent, mobile or school"></label><button type="submit" class="btn">Search leads</button></form>
-    <div class="quick"><button data-tab="add">New lead</button><button data-tab="board">Pipeline board</button><button data-tab="script">Call script</button>${S.me.role==="counsellor"?'<button data-claim-next="1">Claim next enquiry</button>':""}${S.me.role==="admin"?'<button data-tab="archive">Archived</button>':""}</div></div>` + renderHomeSections(homeSections);
+    <div class="quick"><button data-tab="add">New lead</button><button data-tab="board">Pipeline board</button><button data-tab="script">Call script</button><button data-tab="inbox">WhatsApp inbox</button>${S.me.role==="counsellor"?'<button data-claim-next="1">Claim next enquiry</button>':""}${S.me.role==="admin"?'<button data-tab="archive">Archived</button>':""}</div></div>` + renderHomeSections(homeSections);
 }
 const taskBuckets = [["overdue","Overdue"],["today","Due Today"],["upcoming","Upcoming"],["completed","Completed Today"]];
 const taskState = {bucket:"overdue",page:0,request:0,assignee:"",date:"",result:null};
@@ -432,6 +476,91 @@ async function loadDirectory(reset=false) {
   } catch(e) {if(seq===directory.seq) directory.error="Unable to load enquiries";}
   finally {if(seq===directory.seq&&actor===S.me){directory.loading=false;if(S.tab==="all"){const active=document.activeElement, pos=active?.dataset?.f==="q"?active.selectionStart:null;paint();if(pos!==null){const n=document.querySelector('[data-f="q"]');n?.focus();n?.setSelectionRange(pos,pos);}}}}
 }
+async function bulkAssign(form) {
+  const actor=S.me;
+  const rows=[...new FormData(form).getAll("lead")].map(id=>directory.rows.find(row=>row.id===id)).filter(Boolean);
+  if(!rows.length) return toast("Select at least one enquiry.");
+  const button=form.querySelector("button[type=submit]");
+  if(button.disabled) return;
+  button.disabled=true;
+  try {
+    const {data,error}=await sb.rpc("crm_bulk_assign",{p_staff:form.elements.staff.value,p_rows:rows.map(({id,assigned_to})=>({id,assigned_to}))});
+    if(actor!==S.me) return;
+    if(error) return toast(error.message);
+    toast(`${data.length} assigned. ${rows.length-data.length} unchanged.`);
+    await refreshAfter();
+  } catch { toast("Could not confirm assignment."); }
+  finally { button.disabled=false; }
+}
+function bulkAssignmentMarkup(leads) {
+  if(!isLead() || !leads.some(lead=>OPEN.includes(lead.status))) return "";
+  return `<details class="card"><summary>Bulk assignment</summary><form id="bulkAssignForm">
+    <label>Counsellor<select required name="staff"><option value="">Choose a counsellor</option>
+    ${S.counsellors.map(c=>`<option value="${esc(c.id)}">${esc(c.full_name)}</option>`).join("")}</select></label>
+    ${leads.filter(lead=>OPEN.includes(lead.status)).map(lead=>`<label class="check"><input type="checkbox" name="lead" value="${esc(lead.id)}">${esc(lead.student_name)}</label>`).join("")}
+    <button class="btn gold" type="submit">Assign selected enquiries</button></form></details>`;
+}
+function campaignMarkup(leads) {
+  if(!isLead() || !leads.length) return "";
+  return `<details class="card"><summary>WhatsApp campaigns</summary><form id="campaignForm">
+    <div id="campaignTemplate"></div>
+    <label>Schedule (IST, optional)<input type="datetime-local" name="schedule"></label>
+    ${leads.map(lead=>`<label class="check"><input type="checkbox" name="recipient" value="${esc(lead.id)}">${esc(lead.student_name)}</label>`).join("")}
+    <button class="btn" type="button" data-campaign="templates">Load approved templates</button>
+    <button class="btn" type="submit" value="preview">Preview eligible recipients</button>
+    <button class="btn gold" type="submit" value="send" disabled>Queue campaign</button>
+    <p role="status" id="campaignStatus"></p></form>
+    <button class="btn" type="button" data-campaign="history">Recent message batches</button><div id="campaignHistory" role="status"></div></details>`;
+}
+async function campaignAction(action) {
+  const form=$("campaignForm"), actor=S.me;
+  if(!form || !isLead()) return;
+  if(action==="templates") {
+    const {data,error}=await sb.from("crm_message_templates").select("id,template_name,language").eq("approved",true).order("template_name");
+    if(actor!==S.me || form!==$("campaignForm")) return;
+    if(error) return toast(error.message);
+    $("campaignTemplate").innerHTML=`<label>Approved template<select name="template"><option value="">Choose a template</option>
+      ${data.map(row=>`<option value="${esc(row.id)}">${esc(row.template_name)} (${esc(row.language)})</option>`).join("")}</select></label>`;
+  } else {
+    const {data,error}=await sb.rpc("crm_message_history");
+    if(actor!==S.me || form!==$("campaignForm")) return;
+    if(error) return toast(error.message);
+    $("campaignHistory").innerHTML=data.map(row=>`<p>${fmt(row.created_at)} · ${Number(row.recipients)} queued · ${Number(row.delivered)} delivered · ${Number(row.failed)} failed or uncertain</p>`).join("") || "<p>No batches recorded.</p>";
+  }
+}
+async function runCampaign(form,button) {
+  if(!button) return;
+  const ids=new FormData(form).getAll("recipient"), actor=S.me, template=form.elements.template?.value;
+  if(!ids.length) return toast("Select at least one recipient.");
+  if(form.dataset.busy || !isLead()) return;
+  const signature=ids.join("|");
+  const submit=form.querySelector('[value="send"]');
+  form.dataset.busy="1"; button.disabled=true;
+  try {
+    if(button.value==="preview") {
+      submit.disabled=true;
+      const {data,error}=await sb.rpc("crm_preview_campaign",{p_ids:ids});
+      if(actor!==S.me || form!==$("campaignForm")) return;
+      if(error) return toast(error.message);
+      const eligible=data.filter(row=>row.eligible);
+      $("campaignStatus").textContent=`${eligible.length} of ${ids.length} eligible. Shared mobile numbers are deduplicated when queued.`;
+      form.dataset.preview=signature;
+      submit.disabled=!eligible.length;
+    } else {
+      if(form.dataset.preview!==signature || !template) return toast("Preview the selected recipients and choose an approved template.");
+      const schedule=form.elements.schedule.value;
+      const submission=signature+"|"+template+"|"+schedule;
+      if(form.dataset.submission!==submission) { form.dataset.submission=submission; form.dataset.request=crypto.randomUUID(); }
+      const {data,error}=await sb.rpc("crm_enqueue_messages",{p_request:form.dataset.request,p_ids:ids,p_template:template,
+        p_when:schedule?fromLocal(schedule):null});
+      if(actor!==S.me || form!==$("campaignForm")) return;
+      if(error) return toast(error.message);
+      $("campaignStatus").textContent=`${Number(data)} unique recipients queued.`;
+      form.reset(); delete form.dataset.preview;
+    }
+  } catch { toast("Could not confirm the request."); }
+  finally { delete form.dataset.busy; button.disabled=button===submit && !form.dataset.preview; }
+}
 function vAll() {
   const f = S.f;
   const list = directory.rows;
@@ -439,7 +568,7 @@ function vAll() {
   const counts=`<div class="directoryCounts">${metrics.map(([key,label])=>`<span class="pill">${label} ${S.counts?.[key] ?? "—"}</span>`).join("")}</div>`;
   const reportFilter=f.drill?`<div class="card">Report drill-down · ${esc(f.drill.title)}
     <button class="btn sm" data-directory="clear-report">Clear report filter</button></div>`:"";
-  return counts + reportFilter + `<button class="btn sm back" data-tab="board">Pipeline board</button><div class="filters"><label>Stage<select data-f="stage"><option value="open"${f.stage === "open" ? " selected" : ""}>Open (New, Contacted, Demo)</option><option value=""${!f.stage ? " selected" : ""}>All</option>${STAGES.map(([v, l]) => `<option value="${v}"${f.stage === v ? " selected" : ""}>${l}</option>`).join("")}</select></label>
+  return counts + reportFilter + bulkAssignmentMarkup(list) + campaignMarkup(list) + `<button class="btn sm back" data-tab="board">Pipeline board</button><div class="filters"><label>Stage<select data-f="stage"><option value="open"${f.stage === "open" ? " selected" : ""}>Open (New, Contacted, Demo)</option><option value=""${!f.stage ? " selected" : ""}>All</option>${STAGES.map(([v, l]) => `<option value="${v}"${f.stage === v ? " selected" : ""}>${l}</option>`).join("")}</select></label>
     <label>Source<select data-f="source"><option value="">All sources</option>${SOURCES.map(([v, l]) => `<option value="${v}"${f.source === v ? " selected" : ""}>${l}</option>`).join("")}</select></label>
     ${S.hasInterest ? `<label>Interest<select data-f="interest"><option value="">Any</option><option value="none"${f.interest === "none" ? " selected" : ""}>Not asked yet</option>${INTEREST.map(([v, l]) => `<option value="${v}"${f.interest === v ? " selected" : ""}>${l}</option>`).join("")}</select></label>` : ""}
     ${isLead() ? `<label>Counsellor<select data-f="who"><option value="">Everyone</option><option value="none"${f.who === "none" ? " selected" : ""}>Unassigned</option>${S.counsellors.map((c) => `<option value="${esc(c.id)}"${f.who === c.id ? " selected" : ""}>${esc(c.full_name)}</option>`).join("")}</select></label>` : "<span></span>"}
@@ -573,10 +702,38 @@ async function loadReport() {
   const request = ++report.request, actor = S.me;
   report.loading=true; report.error=""; report.data=null;
   paint();
-  const {data,error} = await sb.rpc("crm_report_summary",{p_start:report.start || null,p_end:report.end || null});
+  const {data,error} = await sb.rpc(S.me.role==="management"?"crm_management_report":"crm_report_summary",{p_start:report.start || null,p_end:report.end || null});
   if (actor!==S.me || request!==report.request) return;
   report.loading=false; report.error=error?.message || ""; report.data=data;
   if (S.tab==="reports") paint();
+}
+async function exportReport(button) {
+  const actor=S.me;
+  const dates={p_start:report.start || null,p_end:report.end || null};
+  button.disabled=true;
+  try {
+    const {data,error}=await sb.rpc("crm_export_report",dates);
+    if(error) return toast(error.message);
+    if(actor!==S.me || !data) return;
+    const {reportWorkbook}=await import("./js/sir-crm-export.mjs");
+    if(actor!==S.me) return;
+    const rows=[
+      ["Enquiry cohort from (IST)",dates.p_start || "All dates"],
+      ["Through (IST)",dates.p_end || "All dates"],
+      ["Metric","Count"],
+      ...["total","contacted","interested","admitted","confirmed_in_period","pending","overdue","followups_completed"].map(key=>[key,Number(data[key])]),
+      [],["Dimension","Group","Enquiries","Admitted"],
+      ...data.groups.map(group=>[group.dimension,group.dimension==="counsellor"?nameOf(group.label):group.label,Number(group.total),Number(group.admitted)]),
+      [],["Activity day (IST)","Employee","Events","Calls"],
+      ...(data.daily_activity || []).map(row=>[row.day,row.employee || "Unknown employee",Number(row.total),Number(row.calls)]),
+    ];
+    const url=URL.createObjectURL(reportWorkbook(rows));
+    const link=document.createElement("a");
+    link.href=url; link.download="SIR_CRM_Report.xlsx"; link.click();
+    trackFeature("excel_export");
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+  } catch { toast("Could not export the report. Try again."); }
+  finally { button.disabled=false; }
 }
 function vReports() {
   const form = `<form id="reportForm" class="filters"><label>Enquiries from (IST)<input type="date" name="start" value="${esc(report.start)}"></label>
@@ -586,15 +743,15 @@ function vReports() {
   const data = report.data;
   if (!data) return form;
   const dimensions = {stage:"Admission stage",source:"Source",counsellor:"Counsellor",school:"School",tehsil:"Tehsil",course:"Course",lost_reason:"Lost reason"};
-  const metrics = [["Total","total"],["Contacted","contacted"],["Interested","interested"],["Admitted","admitted"],["Pending","pending"],["Overdue","overdue"]];
+  const metrics = [["Total","total"],["Contacted","contacted"],["Interested","interested"],["Admitted in cohort","admitted"],["Confirmed in period","confirmed_in_period"],["Pending","pending"],["Overdue","overdue"],["Follow-ups completed","followups_completed"]];
   const activity=data.daily_activity || [];
-  return form + `<div class="kpis">${metrics.map(([label,key])=>`<div class="kpi"><span>${label}</span><b>${data[key]}</b></div>`).join("")}</div>` +
+  return form + (isLead() || S.me.role==="management"?'<button class="btn back" data-export-report="1">Export Excel</button>':"") + `<div class="kpis">${metrics.map(([label,key])=>`<div class="kpi"><span>${label}</span><b>${data[key]}</b></div>`).join("")}</div>` +
     Object.entries(dimensions).map(([key,title])=>{
       const groups = data.groups.filter(group=>group.dimension===key);
       return `<div class="card"><h3>${title}</h3>${groups[0]?.group_count>50?'<p>Showing the top 50 groups.</p>':""}
         ${groups.length? `<table><tr><th>${title}</th><th>Enquiries</th><th>Admitted</th></tr>${groups.map(({label,total,admitted})=>{
           const name=key==="counsellor"?nameOf(label):key==="stage"?STAGE[label] || label:key==="source"?SOURCE[label] || label:label;
-          return `<tr><td><button class="btn sm" data-report-dimension="${key}" data-report-label="${esc(label)}" data-report-title="${esc(name)}">${esc(name)}</button></td><td>${total}</td><td>${admitted}</td></tr>`;
+          return `<tr><td>${S.me.role==="management"?esc(name):`<button class="btn sm" data-report-dimension="${key}" data-report-label="${esc(label)}" data-report-title="${esc(name)}">${esc(name)}</button>`}</td><td>${total}</td><td>${admitted}</td></tr>`;
         }).join("")}</table>` : '<p>No results.</p>'}</div>`;
     }).join("") + `<div class="card"><h3>Daily employee activity</h3>
     ${!report.start?`<p>Showing 30 days of activity through ${esc(report.end || istDay())} (IST).</p>`:""}
@@ -684,6 +841,7 @@ async function openLead(id) {
     return;
   }
   if (request !== drawerRequest || actor !== S.me) return;
+  trackFeature("student_profile");
   const p = phone91(l.phone);
   const hi = (t) => encodeURIComponent(t);
   const who = l.parent_name ? `Namaste ${l.parent_name}` : "Namaste";
@@ -702,11 +860,14 @@ async function openLead(id) {
     <form class="card" id="callForm"><h3>After the call — save what happened</h3><div class="ask">How did the call go?</div><div class="outcomes">${OUTCOMES.map(([v, t]) => `<button type="button" data-outcome="${v}">${t}</button>`).join("")}</div>
       ${S.hasInterest ? `<div class="ask">Is the student interested?</div><div class="outcomes">${INTEREST.map(([v, t]) => `<button type="button" data-interest="${v}">${t}</button>`).join("")}</div>` : ""}
       <label>Note — what was discussed<textarea name="note" maxlength="2000" placeholder="What they said, doubts, fees, timing…"></textarea></label>
+      ${canUseVoice()?'<button type="button" class="btn sm" data-voice="1">Dictate note</button>':""}
       <label style="margin-top:8px">Next contact date and time<input name="next" type="datetime-local" value="${l.next_follow_up_at && new Date(l.next_follow_up_at) > new Date() ? toLocal(l.next_follow_up_at) : ""}"></label>
       <div class="quick"><button type="button" data-in="2h">Today (+2 hours)</button><button type="button" data-in="tom">Tomorrow 10 am</button><button type="button" data-in="3d">In 3 days</button><button type="button" data-in="7d">In a week</button><button type="button" data-in="none">No follow-up</button></div>
       <button class="btn gold" type="submit" style="margin-top:8px">Save conversation</button></form>
     <div class="card"><h3>WhatsApp</h3>${p ? `<div class="wa">${T.map(([t, m]) => `<a target="_blank" rel="noopener" href="https://wa.me/${esc(p)}?text=${hi(m)}" data-wa="${esc(t)}">${esc(t)} ↗</a>`).join("")}</div>` : '<div class="empty">No phone number.</div>'}</div>
-    ${journeyMarkup(l)}
+    <section class="card"><h3>WhatsApp Communication</h3>
+      <button class="btn sm" data-communication="${esc(l.id)}">Open messages</button><div id="studentMessages" role="status"></div></section>
+    <div id="studentJourney">${journeyMarkup(l)}</div>
     <form class="card" id="editForm"><h3>Stage & details</h3><div class="grid2">
       <label>Stage<select name="status">${STAGES.filter(([value]) => isLead() || value !== "approved" || value === l.status).map(([v, t]) => `<option value="${v}"${v === l.status ? " selected" : ""}>${t}</option>`).join("")}</select></label>
       <label>Priority<select name="priority">${[["hot", "Hot"], ["warm", "Warm"], ["normal", "Normal"], ["cold", "Cold"]].map(([v, t]) => `<option value="${v}"${v === l.priority ? " selected" : ""}>${t}</option>`).join("")}</select></label>
@@ -719,13 +880,55 @@ async function openLead(id) {
       <button class="btn gold" type="submit" style="margin-top:10px">Save</button></form>
     ${S.me.role === "admin" ? `<button class="btn sm danger" data-archive="${esc(l.id)}" ${l.status === "approved" ? "disabled" : ""}>Archive enquiry</button>` : ""}</div>`;
   d.dataset.id = id;
-  await loadHistory(id, request);
+  await Promise.all([loadHistory(id, request),loadJourney(l,request)]);
 }
-function journeyMarkup(lead) {
-  const phases = ["Enquiry received","First contact","Interest confirmed","Counselling or campus visit","Demo or scholarship assessment","Admission confirmed","Student enrolment"];
-  const confirmed = Boolean(lead.admission_confirmed_at);
-  const flags = [true,Boolean(lead.last_contacted_at),lead.interest==="interested",lead.status==="processing",false,lead.status==="approved",false];
-  return `<section class="card"><h3>Admission journey</h3><ol class="journey">${phases.map((phase,index)=>`<li>${esc(phase)}${flags[index]?'<small> Recorded</small>':""}${index===5 && confirmed?`<small> ${fmt(lead.admission_confirmed_at)}</small>`:""}</li>`).join("")}</ol></section>`;
+async function loadJourney(lead,request) {
+  const [milestones,link]=await Promise.all([
+    sb.rpc("crm_journey_milestones",{p_admission:lead.id}),
+    sb.from("crm_enrolment_links").select("linked_at").eq("admission_id",lead.id).maybeSingle(),
+  ]);
+  if(request!==drawerRequest || $("drawer").dataset.id!==lead.id || !$("studentJourney")) return;
+  $("studentJourney").innerHTML=journeyMarkup(lead,milestones.data || [],link.data?.linked_at);
+}
+async function loadMessages(id) {
+  const panel=$("studentMessages"), actor=S.me;
+  if(!panel || $("drawer").dataset.id!==id) return;
+  panel.textContent="Loading message history…";
+  const [history,templates,inbound]=await Promise.all([
+    sb.from("crm_message_queue").select("id,scheduled_at,created_at,state,crm_message_templates(template_name,language)")
+      .eq("admission_id",id).order("id",{ascending:false}).limit(50),
+    sb.from("crm_message_templates").select("id,template_name,language").eq("approved",true).order("template_name"),
+    sb.from("crm_message_inbound").select("body,media_type,received_at").eq("admission_id",id).order("received_at",{ascending:false}).limit(50),
+  ]);
+  if(actor!==S.me || panel!==$("studentMessages")) return;
+  if(history.error || templates.error || inbound.error) { panel.textContent="Could not load messages. Try again."; return; }
+  panel.innerHTML=inbound.data.map(message=>`<p><b>Received</b> · ${fmt(message.received_at)} · ${esc(message.body || message.media_type || "Unsupported message")}</p>`).join("")+(history.data.map(message=>`<p>${esc(message.crm_message_templates?.template_name || "Template")} · ${esc(message.state)} · ${fmt(message.scheduled_at)}</p>`).join("") || "<p>No provider messages recorded.</p>") +
+    `<form id="messageForm"><label>Approved template<select name="template" required><option value="">Choose template</option>
+      ${templates.data.map(t=>`<option value="${esc(t.id)}">${esc(t.template_name)} (${esc(t.language)})</option>`).join("")}</select></label>
+      <label>Schedule (IST, optional)<input type="datetime-local" name="schedule"></label>
+      <button class="btn gold" type="submit" ${templates.data.length?"":"disabled"}>Queue message</button></form>
+      <button class="btn sm" data-consent="yes">Record verified opt-in</button><button class="btn sm" data-consent="no">Opt out</button>`;
+}
+function journeyMarkup(lead,milestones=[],enrolledAt=null) {
+  const evidence=new Map(milestones.map(item=>[item.step,item]));
+  const steps = [
+    ["Enquiry received",lead.created_at,false,"received"],
+    ["First contact",lead.last_contacted_at || evidence.get("contact")?.occurred_at,false,"contact"],
+    ["Interest confirmed",lead.interest==="interested" ? true : null],
+    ["Counselling or campus visit",evidence.get("counselling")?.occurred_at || (lead.status==="processing" ? true : null),false,"counselling"],
+    ["Demo or scholarship assessment",evidence.get("demo")?.occurred_at,true,"demo"],
+    ["Admission confirmed",lead.admission_confirmed_at || (lead.status==="approved" ? true : null),false,"confirmed"],
+    ["Student enrolment",enrolledAt],
+  ];
+  const current=enrolledAt?6:lead.status==="approved"?5:lead.status==="processing"?3:lead.interest==="interested"?2:lead.last_contacted_at?1:0;
+  return `<section class="card"><h3>Admission journey</h3>
+    ${lead.crm_held_at?`<p>On hold since ${fmt(lead.crm_held_at)} · ${esc(lead.crm_hold_reason)}</p>`:""}
+    <ol class="journey">${steps.map(([label,reached,optional,key],index)=>`<li class="${reached?"journeyRecorded":""}" ${index===current?'aria-current="step"':""}>${esc(label)}
+    ${index===current?"<small> Current</small>":reached?"<small> Recorded</small>":optional?"<small> Optional</small>":""}
+    ${typeof reached==="string"?`<small> ${fmt(reached)}</small>`:""}${evidence.get(key)?.employee?`<small> · ${esc(evidence.get(key).employee)}</small>`:""}</li>`).join("")}</ol>
+    ${isLead() && (lead.crm_held_at || OPEN.includes(lead.status))?`<button type="button" class="btn sm" data-hold="${lead.crm_held_at?"release":"hold"}" data-id="${esc(lead.id)}">${lead.crm_held_at?"Reactivate":"Put on hold"}</button>`:""}
+    ${S.me.role==="admin" && lead.status==="approved" && !enrolledAt?`<button type="button" class="btn sm" data-enrol="${esc(lead.id)}">Link existing student</button>`:""}
+  </section>`;
 }
 function evTitle(a) {
   if (a.kind === "call") return "Call — " + ((OUTCOMES.find((o) => o[0] === a.outcome) || [0, a.outcome || "logged"])[1]);
@@ -821,7 +1024,7 @@ $("remindBtn").onclick = async () => {
 // ------------------------------------------------------------ events
 document.addEventListener("click", async (e) => {
   if (e.target.closest("[data-stop]")) { const a = e.target.closest("[data-stop]"); if (a.textContent === "WA") logActivity(a.closest("[data-open]").dataset.open, "whatsapp", "opened chat", null, false); return; }
-  const t = e.target.closest("[data-tab],[data-go],[data-open],[data-close],[data-outcome],[data-in],[data-claim-next],[data-wa],[data-interest],[data-archive],[data-restore],[data-profile-section],[data-board-page],[data-board-retry],[data-home-page],[data-task-page],[data-archive-page],[data-bulk],[data-report-dimension],[data-directory]");
+  const t = e.target.closest("[data-tab],[data-go],[data-open],[data-close],[data-outcome],[data-in],[data-voice],[data-claim-next],[data-wa],[data-interest],[data-archive],[data-restore],[data-profile-section],[data-board-page],[data-board-retry],[data-home-page],[data-task-page],[data-hold],[data-enrol],[data-communication],[data-consent],[data-campaign],[data-export-report],[data-archive-page],[data-bulk],[data-report-dimension],[data-directory]");
   if (!t) { if (e.target.id === "drawer") closeLead(); return; }
   if (t.dataset.bulk && !t.disabled && isLead()) {
     if (t.dataset.bulk==="import") return importBulk();
@@ -834,7 +1037,52 @@ document.addEventListener("click", async (e) => {
     }
     return updateBulk();
   }
-  if (t.dataset.reportDimension) {
+  if (t.dataset.campaign) return campaignAction(t.dataset.campaign);
+  if (t.dataset.communication) return loadMessages(t.dataset.communication);
+  if (t.dataset.consent && !t.disabled) {
+    const id=$("drawer").dataset.id, actor=S.me;
+    const optIn=t.dataset.consent==="yes";
+    if(optIn && !confirm("Confirm the recipient explicitly agreed to receive WhatsApp messages.")) return;
+    t.disabled=true;
+    try {
+      const {data,error}=await sb.rpc("crm_set_message_consent",{p_admission:id,p_opted_in:optIn});
+      if(actor===S.me) toast(error?.message || (data?"Consent updated.":"Consent could not be confirmed."));
+    } catch { toast("Consent could not be confirmed."); }
+    finally { t.disabled=false; }
+    return;
+  }
+  if (t.dataset.exportReport && !t.disabled && (isLead() || S.me.role==="management")) return exportReport(t);
+  if(t.dataset.enrol && !t.disabled && S.me.role==="admin") {
+    const uid=prompt("Enter the UID of the existing enrolled student.")?.trim();
+    if(!uid) return;
+    const id=t.dataset.enrol;
+    t.disabled=true;
+    try {
+      const {data,error}=await sb.rpc("crm_link_enrolment",{p_admission:id,p_student_uid:uid});
+      if(error) return toast(error.message);
+      toast(data?"Existing enrolment linked.":"Enrolment already linked.");
+      await refreshAfter(id);
+    } catch { toast("Could not confirm the enrolment link."); }
+    finally { t.disabled=false; }
+    return;
+  }
+  if (t.dataset.hold) {
+    if(!isLead() || t.disabled) return;
+    const hold=t.dataset.hold==="hold";
+    const reason=hold?prompt("Why is this enquiry being placed on hold?")?.trim():null;
+    if(hold && !reason) return;
+    const id=t.dataset.id;
+    t.disabled=true;
+    try {
+      const {data,error}=await sb.rpc("crm_set_hold",{p_id:id,p_hold:hold,p_reason:reason});
+      if(error) return toast(error.message);
+      toast(data?(hold?"Enquiry placed on hold.":"Enquiry reactivated."):"The enquiry already has this state.");
+      await refreshAfter(id);
+    } catch { toast("Could not confirm the change. Refresh the enquiry and retry."); }
+    finally { t.disabled=false; }
+    return;
+  }
+  if (t.dataset.reportDimension && S.me.role!=="management") {
     S.f={stage:"",q:"",reportFrom:report.start,reportThrough:report.end,
       drill:{dimension:t.dataset.reportDimension,label:t.dataset.reportLabel,title:t.dataset.reportTitle}};
     S.tab="all";
@@ -848,8 +1096,11 @@ document.addEventListener("click", async (e) => {
  if(t.dataset.directory==="next")directory.page++; if(t.dataset.directory==="prev")directory.page=Math.max(0,directory.page-1); return loadDirectory(); }
   if (t.dataset.tab || t.dataset.go) {
     S.tab = t.dataset.tab || t.dataset.go;
+    const feature={today:"home",all:"leads",add:"add",tasks:"tasks",reports:"reports",board:"board",archive:"archive"}[S.tab];
+    if(feature) trackFeature(feature);
     if (S.tab==="all") return loadDirectory(true);
     if (S.tab==="reports") return loadReport();
+    if (S.tab==="inbox") return loadInbox();
     if (S.tab==="tasks") {
       if (t.dataset.bucket) Object.assign(taskState,{bucket:t.dataset.bucket,date:"",page:0});
       return loadTasks();
@@ -863,6 +1114,22 @@ document.addEventListener("click", async (e) => {
   if (t.dataset.close) return closeLead();
   if (t.dataset.outcome) { document.querySelectorAll("[data-outcome]").forEach((b) => b.classList.toggle("on", b === t)); const f = $("callForm"); f.dataset.outcome = t.dataset.outcome;
     const def = { not_answered: "2h", switched_off: "2h", call_back: "tom", connected: "3d", wrong_number: "none", not_interested: "none" }[t.dataset.outcome]; f.next.value = quickTime(def); return; }
+  if(t.dataset.voice && canUseVoice() && !t.disabled) {
+    const form=$("callForm");
+    const recognition=new LocalSpeech();
+    recognition.processLocally=true;
+    recognition.lang=document.documentElement.lang==="mr"?"mr-IN":"en-IN";
+    recognition.onresult=(event)=>{
+      if($("callForm")!==form) return;
+      const field=form.elements.note;
+      field.value=[field.value.trim(),event.results[0][0].transcript.trim()].filter(Boolean).join(" ").slice(0,field.maxLength);
+    };
+    recognition.onerror=()=>toast("Offline dictation is unavailable. You can type the note.");
+    recognition.onend=()=>{t.disabled=false;};
+    try { t.disabled=true; recognition.start(); }
+    catch { t.disabled=false; toast("Offline dictation is unavailable."); }
+    return;
+  }
   if (t.dataset.in) { $("callForm").next.value = quickTime(t.dataset.in); return; }
   if (t.dataset.interest) { const f = $("callForm"); const same = f.dataset.interest === t.dataset.interest; f.dataset.interest = same ? "" : t.dataset.interest;
     f.querySelectorAll("[data-interest]").forEach((b) => b.classList.toggle("on", !same && b === t)); if (!same && t.dataset.interest === "not_interested") f.next.value = ""; return; }
@@ -921,6 +1188,28 @@ async function logActivity(id, kind, outcome, note, reopen) {
 }
 document.addEventListener("submit", async (e) => {
   const f = e.target; const id = $("drawer").dataset.id;
+  if(f.id==="campaignForm") { e.preventDefault(); return runCampaign(f,e.submitter); }
+  if(f.id==="bulkAssignForm") { e.preventDefault(); return bulkAssign(f); }
+  if(f.id==="messageForm") {
+    e.preventDefault();
+    if(!$("drawer").contains(f)) return;
+    const id=$("drawer").dataset.id, actor=S.me, button=f.querySelector("button[type=submit]");
+    if(!id || button.disabled) return;
+    const signature=f.elements.template.value+"|"+f.elements.schedule.value;
+    if(f.dataset.signature!==signature) { f.dataset.signature=signature; f.dataset.request=crypto.randomUUID(); }
+    button.disabled=true;
+    try {
+      const {data,error}=await sb.rpc("crm_enqueue_messages",{p_request:f.dataset.request,p_ids:[id],p_template:f.elements.template.value,
+        p_when:f.elements.schedule.value?fromLocal(f.elements.schedule.value):null});
+      if(actor!==S.me) return;
+      if(error) return toast(error.message);
+      if(!data) return toast("No message queued. Check the recipient’s consent.");
+      toast("Message queued.");
+      if($("drawer").dataset.id===id) await loadMessages(id);
+    } catch { toast("Could not confirm the queue request. Retry with the same details."); }
+    finally { button.disabled=false; }
+    return;
+  }
   if (f.id==="bulkPreview") { e.preventDefault(); return previewBulk(f.elements.file.files[0]); }
   if (f.id==="homeSearch") {
     e.preventDefault(); S.f={stage:"",q:f.elements.query.value.trim()}; S.tab="all";
