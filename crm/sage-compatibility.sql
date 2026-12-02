@@ -56,7 +56,7 @@ revoke all on function public.crm_sage_to_lead(uuid) from public,anon,authentica
 -- Retain the enquiry and detach the deleted registration on active records.
 -- Archived records remain immutable; their historical registration ID is retained.
 create or replace function public.crm_on_sage_registration()
-returns trigger language plpgsql security definer set search_path='' as $
+returns trigger language plpgsql security definer set search_path='' as $sage_trigger$
 begin
   begin
     if tg_op = 'DELETE' then
@@ -72,6 +72,6 @@ begin
   end;
   return null;
 end;
-$;
+$sage_trigger$;
 revoke all on function public.crm_on_sage_registration() from public,anon,authenticated;
 commit;
