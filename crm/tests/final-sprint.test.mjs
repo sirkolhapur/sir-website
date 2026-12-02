@@ -97,3 +97,17 @@ test("AiSensy queue leaves ambiguous transport failures unknown",async()=>{
   await runAiSensyQueue({campaigns,rpc:async(name,args)=>name==="crm_lease_aisensy_messages"?[job]:outcomes.push(args.p_outcome),provider:{sendTemplate:async()=>{throw new Error("timeout");}}});
   assert.deepEqual(outcomes,["unknown"]);
 });
+
+test("Scholarship campaign requires the approved poster and passes media to AiSensy",async()=>{
+  const key="sir_sage_scholarship_invite:mr";
+  const job={template_name:"sir_sage_scholarship_invite",language:"mr",to:"919999999999",userName:"Synthetic",templateParams:[]};
+  const media={url:"https://sir.net.in/assets/sage-scholarship-2026.png",filename:"SAGE-Scholarship-2026.png"};
+  let payload;
+  const transport=async(url,request)=>{payload=JSON.parse(request.body);return new Response(null,{status:200});};
+  const adapter=createAiSensyProvider({apiKey:"synthetic",campaigns:{[key]:{name:"SIR SAGE Scholarship Invite",paramCount:0,media}},transport});
+  await adapter.sendTemplate(job);
+  assert.deepEqual(payload.media,media);
+  assert.deepEqual(payload.templateParams,[]);
+  const invalid=createAiSensyProvider({apiKey:"synthetic",campaigns:{[key]:{name:"SIR SAGE Scholarship Invite",paramCount:0}},transport:async()=>assert.fail("Missing media must not send")});
+  await assert.rejects(invalid.sendTemplate(job),{retryable:false});
+});
