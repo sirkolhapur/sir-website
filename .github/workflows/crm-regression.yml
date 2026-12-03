@@ -5,6 +5,9 @@ on:
       - 'crm/**'
       - 'js/sir-crm*'
       - 'crm.html'
+      - 'admin-dashboard.html'
+      - 'js/sir-admin-hub.js'
+      - 'js/sir-admin-lead-import.mjs'
       - '.github/workflows/crm-regression.yml'
   workflow_dispatch:
 permissions:
@@ -37,4 +40,6 @@ jobs:
         with:
           node-version: '22'
       - name: Node regression
-        run: node --test crm/tests/communication.test.mjs crm/tests/final-sprint.test.mjs crm/tests/remaining-gaps.test.mjs
+        run: node --test crm/tests/communication.test.mjs crm/tests/final-sprint.test.mjs crm/tests/remaining-gaps.test.mjs crm/tests/admin-lead-import.test.mjs
+      - name: Admin hub syntax
+        run: node --check js/sir-admin-hub.js
