@@ -357,8 +357,11 @@
     const panel=sec.querySelector("#hubLeadUpload");
     if(!panel) return;
     const form=panel.querySelector("form"), output=panel.querySelector("#hubLeadResult");
-    const client=db(), actor=(await client.auth.getUser()).data?.user?.id;
+    const client=db();
+    form.querySelector("button").disabled=true;
+    const actor=(await client.auth.getUser()).data?.user?.id;
     if(!actor || !panel.isConnected) return;
+    form.querySelector("button").disabled=false;
     let entries=[], batch=null, busy=false;
     const current=async()=>panel.isConnected && (await client.auth.getUser()).data?.user?.id===actor;
     const draw=(message)=>{
@@ -388,17 +391,8 @@
         if(!file||!file.name.toLowerCase().endsWith(".xlsx")||file.size>5*1024*1024)throw Error("Choose an Excel file up to 5 MB.");
         const parser=await import("./sir-crm-import.mjs");
         const rows=await parser.parseXlsx(file);
-        const header=(rows[0]||[]).map(v=>String(v??"").trim().toLowerCase());
-        const names=["student name","school name","student contact"];
-        if(names.some(n=>header.filter(v=>v===n).length!==1))throw Error("Use the three required column headings in the sample.");
-        const cols=names.map(n=>header.indexOf(n));
-        const mapped=[["Student Name","School","Mobile Number"],...rows.slice(1).map(r=>cols.map(i=>r[i]))];
-        const checked=parser.validateRows(mapped);
-        for(const entry of checked){
-          if(entry.status==="valid" && (!entry.row.school_name || entry.row.school_name.length>200)){entry.status="invalid";entry.detail="School name required (up to 200 characters).";}
-          if(entry.status==="valid" && !/^[6-9]\\d{9}$/.test(entry.row.phone)){entry.status="invalid";entry.detail="Enter a valid Indian mobile number.";}
-          entry.row.source="other";
-        }
+        const {validateAdminLeads}=await import("./sir-admin-lead-import.mjs");
+        const checked=validateAdminLeads(rows);
         const phones=[...new Set(checked.filter(e=>e.status==="valid").map(e=>e.row.phone))], existing=new Set();
         for(let i=0;i<phones.length;i+=500){
           if(!await current())return;
