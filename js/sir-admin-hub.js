@@ -344,6 +344,93 @@
   // -------------------------------------------------------------------
   // ADMISSIONS PIPELINE
   // -------------------------------------------------------------------
+  // Reuse CRM's import RPCs and parser; no separate lead store.
+  function leadUploadMarkup() {
+    return `<details class="hub-card" id="hubLeadUpload"><summary><b>Upload Leads</b></summary>
+      <p>Excel (.xlsx): Student Name, School Name, Student Contact. Up to 5,000 rows / 5 MB.</p>
+      <button type="button" class="hub-btn2" data-hub-lead-template>Download Excel format</button>
+      <form id="hubLeadFileForm"><label>Excel file <input type="file" name="file" accept=".xlsx" required></label>
+      <button class="primary-btn" type="submit">Validate &amp; Preview</button></form>
+      <div id="hubLeadResult" role="status" aria-live="polite"></div></details>`;
+  }
+  async function setupLeadUpload(sec) {
+    const panel=sec.querySelector("#hubLeadUpload");
+    if(!panel) return;
+    const form=panel.querySelector("form"), output=panel.querySelector("#hubLeadResult");
+    const client=db(), actor=(await client.auth.getUser()).data?.user?.id;
+    if(!actor || !panel.isConnected) return;
+    let entries=[], batch=null, busy=false;
+    const current=async()=>panel.isConnected && (await client.auth.getUser()).data?.user?.id===actor;
+    const draw=(message)=>{
+      const counts=Object.create(null);
+      entries.forEach(e=>counts[e.status]=(counts[e.status]||0)+1);
+      output.innerHTML=`<p>${esc(message)} ${Object.entries(counts).map(([k,v])=>esc(k)+": "+v).join(" · ")}</p>`+
+        (entries.length?`<div style="overflow:auto"><table class="hub-table"><thead><tr><th>Row</th><th>Student</th><th>School</th><th>Contact</th><th>Status</th></tr></thead><tbody>${entries.slice(0,50).map(e=>`<tr><td>${e.row.row_number}</td><td>${esc(e.row.student_name)}</td><td>${esc(e.row.school_name)}</td><td>${esc(e.row.phone)}</td><td>${esc(e.status)} ${esc(e.detail)}</td></tr>`).join("")}</tbody></table></div>${entries.length>50?"<p>Preview shows first 50 rows; counts cover the entire file.</p>":""}
+        <button type="button" class="primary-btn" data-hub-lead-import ${busy||!counts.valid?"disabled":""}>Import valid leads to CRM</button>`:"");
+      form.querySelector("button").disabled=busy;
+      form.elements.file.disabled=busy;
+      sec.querySelectorAll('[data-hub-refresh="hubAdmissions"],[data-admission-page],[data-hub-stage]').forEach(el=>{
+        if(busy){if(!el.disabled){el.dataset.leadUploadLocked="1";el.disabled=true;}}
+        else if(el.dataset.leadUploadLocked){delete el.dataset.leadUploadLocked;el.disabled=false;}
+      });
+    };
+    panel.querySelector("[data-hub-lead-template]").onclick=()=>{
+      if(typeof XLSX==="undefined") return alert("Excel library is unavailable. Reload the page.");
+      const book=XLSX.utils.book_new(), sheet=XLSX.utils.aoa_to_sheet([["Student Name","School Name","Student Contact"]]);
+      sheet["!cols"]=[{wch:28},{wch:35},{wch:20}];
+      XLSX.utils.book_append_sheet(book,sheet,"Leads"); XLSX.writeFile(book,"SIR_Lead_Upload.xlsx");
+    };
+    form.onsubmit=async(e)=>{
+      e.preventDefault(); if(busy)return;
+      const file=form.elements.file.files[0];
+      entries=[];batch=null;busy=true;draw("Validating...");
+      try{
+        if(!file||!file.name.toLowerCase().endsWith(".xlsx")||file.size>5*1024*1024)throw Error("Choose an Excel file up to 5 MB.");
+        const parser=await import("./sir-crm-import.mjs");
+        const rows=await parser.parseXlsx(file);
+        const header=(rows[0]||[]).map(v=>String(v??"").trim().toLowerCase());
+        const names=["student name","school name","student contact"];
+        if(names.some(n=>header.filter(v=>v===n).length!==1))throw Error("Use the three required column headings in the sample.");
+        const cols=names.map(n=>header.indexOf(n));
+        const mapped=[["Student Name","School","Mobile Number"],...rows.slice(1).map(r=>cols.map(i=>r[i]))];
+        const checked=parser.validateRows(mapped);
+        for(const entry of checked){
+          if(entry.status==="valid" && (!entry.row.school_name || entry.row.school_name.length>200)){entry.status="invalid";entry.detail="School name required (up to 200 characters).";}
+          if(entry.status==="valid" && !/^[6-9]\\d{9}$/.test(entry.row.phone)){entry.status="invalid";entry.detail="Enter a valid Indian mobile number.";}
+          entry.row.source="other";
+        }
+        const phones=[...new Set(checked.filter(e=>e.status==="valid").map(e=>e.row.phone))], existing=new Set();
+        for(let i=0;i<phones.length;i+=500){
+          if(!await current())return;
+          const r=await client.rpc("crm_import_existing_phones",{p_phones:phones.slice(i,i+500)});
+          if(r.error)throw r.error;
+          r.data.forEach(v=>existing.add(v));
+        }
+        if(!await current())return;
+        for(const entry of checked)if(entry.status==="valid"&&existing.has(entry.row.phone)){entry.status="review";entry.detail="Existing mobile — review in CRM before importing separately.";}
+        entries=checked;batch=crypto.randomUUID();busy=false;draw("Preview ready.");
+      }catch(err){busy=false;draw(err.message||"Validation failed.");}
+      finally{busy=false;if(panel.isConnected){form.querySelector("button").disabled=false;form.elements.file.disabled=false;sec.querySelectorAll("[data-lead-upload-locked]").forEach(el=>{delete el.dataset.leadUploadLocked;el.disabled=false;});}}
+    };
+    output.onclick=async(e)=>{
+      if(!e.target.closest("[data-hub-lead-import]")||busy||!batch)return;
+      const valid=entries.filter(e=>e.status==="valid"); if(!valid.length||!confirm("Import "+valid.length+" valid leads into CRM? No WhatsApp messages will be sent."))return;
+      busy=true;draw("Importing...");
+      try{
+        for(let i=0;i<valid.length;i+=50){
+          if(!await current())return;
+          const chunk=valid.slice(i,i+50),r=await client.rpc("crm_import_leads",{p_batch_id:batch,p_rows:chunk.map(e=>e.row)});
+          if(r.error)throw r.error;
+          if(!Array.isArray(r.data)||r.data.length!==chunk.length)throw Error("Unconfirmed row results.");
+          for(const row of r.data){const entry=chunk.find(e=>e.row.row_number===row.row_number);if(entry)Object.assign(entry,{status:row.result,detail:row.detail});}
+          draw("Importing...");
+        }
+        if(!await current())return;
+        busy=false;draw("Import complete. Refresh Admissions Pipeline to see new leads.");
+      }catch(err){busy=false;draw("Import paused. Retry remaining valid rows in this session. "+(err.message||""));}
+      finally{busy=false;if(panel.isConnected){form.querySelector("button").disabled=false;form.elements.file.disabled=false;sec.querySelectorAll("[data-lead-upload-locked]").forEach(el=>{delete el.dataset.leadUploadLocked;el.disabled=false;});}}
+    };
+  }
   const STAGES = [["new", "New enquiry"], ["contacted", "Contacted"], ["processing", "Demo / counselling"], ["approved", "Admitted"], ["rejected", "Not interested"], ["closed", "Closed"]];
   const admissionPages = new Map();
   const admissionPageSize = 30;
@@ -374,7 +461,8 @@
     const who = new Map((cs.data || []).map((c) => [c.id, c.full_name]));
     const conv = total.count ? Math.round(100 * admitted.count / total.count) : 0;
     sec.innerHTML = head("ADMISSIONS", "Admissions Pipeline", "Every enquiry, from first call to admission. Admission Counsellors work in the <b>Admission CRM</b> (calls, follow-ups, WhatsApp, timeline); you see everything here.",
-      `<div class="hub-actions" style="margin:0"><a class="hub-btn2" href="crm.html" target="_blank" rel="noopener">Open Admission CRM ↗</a><button class="primary-btn" data-hub-refresh="hubAdmissions">Refresh</button></div>`) +
+      `<div class="hub-actions" style="margin:0"><a class="hub-btn2" href="crm.html" target="_blank" rel="noopener">Open Admission CRM ↗</a><button type="button" class="primary-btn" data-hub-open-leads>Upload Leads</button><button class="primary-btn" data-hub-refresh="hubAdmissions">Refresh</button></div>`) +
+      leadUploadMarkup() +
       ((cs.data || []).some((c) => c.designation === "Admission Counsellor") ? "" : `<div class="hub-next"><span class="hub-pill watch">set up</span> No Admission Counsellor yet. In <b>Staff Directory</b>, give a staff member the designation <b>Admission Counsellor</b> — new enquiries are then assigned to them automatically and they log in at <b>sir.net.in/crm.html</b>.</div>`) +
       `<div class="hub-kpis small">${kpi("Enquiries", total.count, "all time")}${kpi("This week", recent.count, "new")}${kpi("Waiting > 2 days", waiting.count, "call them first", "warn")}${kpi("Conversion", conv + "%", "enquiry → admitted")}</div>` +
       `<div class="hub-board">${STAGES.map(([st, label], index) => {
@@ -391,6 +479,7 @@
         <div class="hub-actions"><button class="hub-btn2" data-admission-stage="${st}" data-admission-page="${page - 1}" ${page ? "" : "disabled"}>Previous</button>
         <button class="hub-btn2" data-admission-stage="${st}" data-admission-page="${page + 1}" ${(page + 1) * admissionPageSize < count ? "" : "disabled"}>Next</button></div></div>`;
       }).join("")}</div>`;
+    await setupLeadUpload(sec);
   }
   async function setStage(id, status, el) {
     const previous = el.dataset.currentStage;
@@ -584,6 +673,7 @@
   }
 
   document.addEventListener("click", (e) => {
+    if(e.target.closest("[data-hub-open-leads]")){const p=document.getElementById("hubLeadUpload");if(p){p.open=true;p.scrollIntoView({block:"nearest"});}return;}
     const go = e.target.closest("[data-hub-go]");
     if (go) { const id = go.dataset.hubGo; const b = document.querySelector(`.nav-btn[data-section="${id}"]`); b ? b.click() : showSection(id); return; }
     const page = e.target.closest("[data-admission-page]");
