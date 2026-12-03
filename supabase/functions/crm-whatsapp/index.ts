@@ -34,7 +34,7 @@ Deno.serve(async (request) => {
       if(request.headers.has("x-hub-signature-256") || !secret || request.headers.get("Authorization")!==`Bearer ${secret}`) return new Response(null,{status:401});
       const campaigns=JSON.parse(env("CRM_AISENSY_CAMPAIGNS") || "{}");
       if(!campaigns || typeof campaigns!=="object" || Array.isArray(campaigns) || !Object.keys(campaigns).length) return new Response(null,{status:503});
-      const provider=createAiSensyProvider({apiKey:env("CRM_AISENSY_API_KEY"),campaigns});
+      const provider=createAiSensyProvider({apiKey:env("CRM_AISENSY_API_KEY") || env("AISENSY_API_KEY"),campaigns});
       return Response.json(await runAiSensyQueue({rpc,provider,campaigns}));
     }
     const provider = createMetaProvider({
