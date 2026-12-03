@@ -437,7 +437,7 @@ $("retryRefresh").onclick = async () => {
 };
 
 // ------------------------------------------------------------ views
-const appIcons={"today":"M3 10 12 3l9 7v11h-6v-7H9v7H3z","all":"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M22 21v-2a4 4 0 0 0-3-4","add":"M12 5v14 M5 12h14","tasks":"M4 5h16v16H4z M8 3v4 M16 3v4 M8 14l3 3 5-6","reports":"M4 20V10 M12 20V4 M20 20v-7","board":"M3 4h5v16H3z M10 4h5v10h-5z M17 4h4v13h-4z","script":"M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5","inbox":"M4 4h16v12H9l-5 4z M8 9h8 M8 12h5","claim":"M4 12h16 M14 6l6 6-6 6","archive":"M3 4h18v5H3z M5 9v12h14V9 M10 13h4"};
+const appIcons={"whatsapp":"M4 4h16v12H9l-5 4z M8 9h8 M8 12h5","today":"M3 10 12 3l9 7v11h-6v-7H9v7H3z","all":"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M22 21v-2a4 4 0 0 0-3-4","add":"M12 5v14 M5 12h14","tasks":"M4 5h16v16H4z M8 3v4 M16 3v4 M8 14l3 3 5-6","reports":"M4 20V10 M12 20V4 M20 20v-7","board":"M3 4h5v16H3z M10 4h5v10h-5z M17 4h4v13h-4z","script":"M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5","inbox":"M4 4h16v12H9l-5 4z M8 9h8 M8 12h5","claim":"M4 12h16 M14 6l6 6-6 6","archive":"M3 4h18v5H3z M5 9v12h14V9 M10 13h4"};
 function appIcon(id){return '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+(appIcons[id]||appIcons.all)+'"/></svg>';}
 function paint() {
   if(S.me?.role==="management") {
@@ -451,12 +451,20 @@ function paint() {
     ["Overdue follow-ups", counts.overdue, "bad", "tasks"], ["New, not called", counts.fresh, "warn", "today"],
     
   ].map(([l, v, t, go]) => `<div class="kpi ${t}" data-go="${go}" ${go==="tasks"?`data-bucket="${t==="warn"?"today":"overdue"}"`:""}><span>${l}</span><b>${v ?? "—"}</b></div>`).join("");
-  const tabs = [["today", "Home"], ["all", "Leads"], ["add", "Add"], ["tasks", "Tasks"], ["reports", "Reports"]];
+  const tabs = [["today", "Home"], ["all", "Leads"], ["add", "Add"], ["tasks", "Tasks"], ["whatsapp", "WhatsApp"], ["reports", "Reports"]];
   if (S.me.role !== "admin" && S.tab === "archive") S.tab = "today";
   $("tabs").innerHTML = tabs.map(([id, l]) => `<button class="tab${S.tab === id ? " on" : ""}" data-tab="${id}" ${S.tab===id?'aria-current="page"':""}>${appIcon(id)}<span>${l}</span></button>`).join("");
   $("kpis").classList.toggle("hide",S.tab!=="today");
   const back = S.tab === "today" ? "" : '<button class="btn sm back" data-tab="today">← Back to Home</button>';
-  $("view").innerHTML = back + ({ today: vToday, tasks: vTasks, all: vAll, board: vBoard, add: vAdd, reports: vReports, script: vScript, archive: vArchive, inbox: vInbox })[S.tab]();
+  $("view").innerHTML = back + ({ today: vToday, tasks: vTasks, all: vAll, board: vBoard, add: vAdd, reports: vReports, script: vScript, archive: vArchive, inbox: vInbox, whatsapp: vOfficialWhatsApp })[S.tab]();
+}
+function vOfficialWhatsApp() {
+  return `<section class="card"><h3>Official WhatsApp</h3><p><b>SIR Kolhapur · +91 9552657799</b></p>
+    <p>Open the shared AiSensy inbox to read student messages and reply using the official account. Sign in with your assigned AiSensy agent account.</p>
+    <a class="btn green" href="https://app.aisensy.com/" target="_blank" rel="noopener noreferrer">Open official WhatsApp inbox ↗</a>
+    <p>Incoming messages and unread counts are available in AiSensy. They are not automatically synced into this CRM on the current integration.</p>
+    <button class="btn sm" data-tab="inbox">View CRM-recorded messages</button>
+    </section>`;
 }
 const inbox={request:0,result:null};
 async function loadInbox() {
@@ -533,7 +541,7 @@ function homeLeadRow(l) {
   </article>`;
 }
 function vToday() {
-  const actions=[["add","New lead"],["board","Pipeline"],["script","Call script"],["inbox","WhatsApp"]];
+  const actions=[["add","New lead"],["board","Pipeline"],["script","Call script"],["whatsapp","WhatsApp"]];
   if(S.me.role==="counsellor") actions.push(["claim","Claim next"]);
   if(S.me.role==="admin") actions.push(["archive","Archived"]);
   return `<form id="homeSearch"><label>Find a student<input name="query" placeholder="Student, parent, mobile or school"></label><button type="submit" class="btn">Search</button></form>
