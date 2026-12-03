@@ -8,7 +8,7 @@ export function validateAdminLeads(rows) {
   const checked=validateRows(mapped);
   for(const entry of checked){
     if(entry.status==="valid" && (!entry.row.school_name || entry.row.school_name.length>200)){entry.status="invalid";entry.detail="School name required (up to 200 characters).";}
-    if(entry.status==="valid" && !/^[6-9]\\d{9}$/.test(entry.row.phone)){entry.status="invalid";entry.detail="Enter a valid Indian mobile number.";}
+    if(entry.status==="valid" && !/^[6-9][0-9]{9}$/.test(entry.row.phone)){entry.status="invalid";entry.detail="Enter a valid Indian mobile number.";}
     entry.row.source="other";
   }
   return checked;
